@@ -56,6 +56,7 @@ Monk ZoneはBLEビーコンを利用して特定の場所でスマホ使用を�
 - **フィルタリング**: `ScanFilter`は使わずコールバック内でMACアドレスフィルタ（デバイス互換性のため）
 - **自動復旧**: スキャン失敗時は5秒後にリトライ、30秒のハートビートタイムアウトで再起動
 - **ステータス**: IDLE → STARTING → ACTIVE → RECOVERING → ERROR
+- **デバイスロスト検出**: 30秒間デバイスが検出されない場合、ブロックを自動解除（電池切れ等の異常対応）
 
 ### SwitchBotパース
 
@@ -92,9 +93,8 @@ app/src/main/
 │   ├── MonkZoneApplication.kt
 │   ├── ble/
 │   │   ├── BleDeviceMonitor.kt     # 継続的BLE監視（Singleton）
-│   │   ├── BleScanner.kt           # デバイス検索用スキャン
+│   │   ├── BleScanner.kt           # デバイス検索用スキャン + ScannedDevice定義
 │   │   ├── RssiThresholdManager.kt # RSSI判定（ヒステリシス付き）
-│   │   ├── ScannedDevice.kt        # スキャン結果データクラス
 │   │   └── SwitchBotParser.kt      # SwitchBotデータパース
 │   ├── data/
 │   │   ├── AppDatabase.kt          # Room DB (version 3)
@@ -108,7 +108,6 @@ app/src/main/
 │   │   └── RepositoryModule.kt
 │   ├── service/
 │   │   ├── BlockOverlayManager.kt       # オーバーレイ管理
-│   │   ├── EscapeSequenceDetector.kt    # キーシーケンス検出（未使用）
 │   │   ├── MonkZoneAccessibilityService.kt
 │   │   └── SpeechRecognitionManager.kt  # 音声認識
 │   ├── ui/

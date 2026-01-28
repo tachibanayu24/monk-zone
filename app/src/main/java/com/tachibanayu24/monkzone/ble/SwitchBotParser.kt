@@ -1,7 +1,9 @@
 package com.tachibanayu24.monkzone.ble
 
 import android.bluetooth.le.ScanRecord
+import android.os.ParcelUuid
 import timber.log.Timber
+import java.util.UUID
 
 data class SwitchBotSensorData(
     val temperature: Float,
@@ -13,8 +15,11 @@ object SwitchBotParser {
     // SwitchBot Company ID
     private const val SWITCHBOT_COMPANY_ID = 0x0969
 
-    // SwitchBot Service Data UUID (first 2 bytes: FD 3D)
-    private const val SWITCHBOT_SERVICE_UUID_SHORT = 0xFD3D
+    // SwitchBot Service Data UUID (16-bit UUID 0xFD3D expanded to full 128-bit)
+    // Format: 0000XXXX-0000-1000-8000-00805f9b34fb where XXXX is the 16-bit UUID
+    private val SWITCHBOT_SERVICE_UUID = ParcelUuid(
+        UUID.fromString("0000fd3d-0000-1000-8000-00805f9b34fb")
+    )
 
     // Device types (from SwitchBot BLE API)
     private const val DEVICE_TYPE_BOT = 0x48.toByte()           // 'H' - Bot
@@ -44,10 +49,8 @@ object SwitchBotParser {
 
         // Also check service data for older devices
         val serviceData = scanRecord.serviceData
-        serviceData?.forEach { (uuid, _) ->
-            if (uuid.uuid.toString().startsWith("0000fd3d")) {
-                return true
-            }
+        if (serviceData?.containsKey(SWITCHBOT_SERVICE_UUID) == true) {
+            return true
         }
 
         return false
@@ -79,45 +82,43 @@ object SwitchBotParser {
 
     private fun parseFromServiceData(scanRecord: ScanRecord): SwitchBotSensorData? {
         try {
-            val serviceData = scanRecord.serviceData
-            serviceData?.forEach { (uuid, data) ->
-                if (uuid.uuid.toString().startsWith("0000fd3d") && data.size >= 6) {
-                    // Check device type (byte 0)
-                    val deviceType = data[0]
-                    // Only parse Meter (0x54='T'), Meter Plus (0x69='i'), Hub 2 (0x76='v')
-                    if (deviceType != DEVICE_TYPE_METER &&
-                        deviceType != DEVICE_TYPE_METER_PLUS &&
-                        deviceType != DEVICE_TYPE_HUB2) {
-                        return@forEach
-                    }
+            val data = scanRecord.serviceData?.get(SWITCHBOT_SERVICE_UUID)
+            if (data == null || data.size < 6) return null
 
-                    // ServiceData format for Meter/Meter Plus
-                    // Byte 0: Device type
-                    // Byte 1: Status/flags
-                    // Byte 2: Battery (lower 7 bits)
-                    // Byte 3: Temperature decimal (lower nibble)
-                    // Byte 4: Temperature integer (lower 7 bits) + sign (bit 7)
-                    // Byte 5: Humidity (lower 7 bits)
-                    val byte3 = data[3].toInt() and 0xFF
-                    val byte4 = data[4].toInt() and 0xFF
-                    val byte5 = data[5].toInt() and 0xFF
-
-                    val tempDecimal = (byte3 and 0x0F) * 0.1f
-                    val tempInteger = byte4 and 0x7F
-                    val isPositive = (byte4 and 0x80) != 0
-                    val humidity = byte5 and 0x7F
-
-                    val temperature = if (isPositive) {
-                        tempInteger + tempDecimal
-                    } else {
-                        -(tempInteger + tempDecimal)
-                    }
-
-                    val battery = if (data.size >= 3) data[2].toInt() and 0x7F else null
-
-                    return SwitchBotSensorData(temperature, humidity, battery)
-                }
+            // Check device type (byte 0)
+            val deviceType = data[0]
+            // Only parse Meter (0x54='T'), Meter Plus (0x69='i'), Hub 2 (0x76='v')
+            if (deviceType != DEVICE_TYPE_METER &&
+                deviceType != DEVICE_TYPE_METER_PLUS &&
+                deviceType != DEVICE_TYPE_HUB2) {
+                return null
             }
+
+            // ServiceData format for Meter/Meter Plus
+            // Byte 0: Device type
+            // Byte 1: Status/flags
+            // Byte 2: Battery (lower 7 bits)
+            // Byte 3: Temperature decimal (lower nibble)
+            // Byte 4: Temperature integer (lower 7 bits) + sign (bit 7)
+            // Byte 5: Humidity (lower 7 bits)
+            val byte3 = data[3].toInt() and 0xFF
+            val byte4 = data[4].toInt() and 0xFF
+            val byte5 = data[5].toInt() and 0xFF
+
+            val tempDecimal = (byte3 and 0x0F) * 0.1f
+            val tempInteger = byte4 and 0x7F
+            val isPositive = (byte4 and 0x80) != 0
+            val humidity = byte5 and 0x7F
+
+            val temperature = if (isPositive) {
+                tempInteger + tempDecimal
+            } else {
+                -(tempInteger + tempDecimal)
+            }
+
+            val battery = if (data.size >= 3) data[2].toInt() and 0x7F else null
+
+            return SwitchBotSensorData(temperature, humidity, battery)
         } catch (e: Exception) {
             Timber.e(e, "Failed to parse ServiceData")
         }
@@ -174,12 +175,10 @@ object SwitchBotParser {
         joinToString(" ") { String.format("%02X", it) }
 
     private fun parseBatteryFromServiceData(scanRecord: ScanRecord): Int? {
-        val serviceData = scanRecord.serviceData
-        serviceData?.forEach { (uuid, data) ->
-            if (uuid.uuid.toString().startsWith("0000fd3d") && data.size >= 5) {
-                // Battery is typically in the last byte
-                return data[data.size - 1].toInt() and 0xFF
-            }
+        val data = scanRecord.serviceData?.get(SWITCHBOT_SERVICE_UUID)
+        if (data != null && data.size >= 5) {
+            // Battery is typically in the last byte
+            return data[data.size - 1].toInt() and 0xFF
         }
         return null
     }
@@ -187,30 +186,27 @@ object SwitchBotParser {
     fun getDeviceTypeName(scanRecord: ScanRecord?): String {
         if (scanRecord == null) return "Unknown"
 
-        val serviceData = scanRecord.serviceData
-
         // ServiceData (UUID: 0xFD3D) contains device type in first byte - this is the reliable source
-        serviceData?.forEach { (uuid, data) ->
-            if (uuid.uuid.toString().startsWith("0000fd3d") && data.isNotEmpty()) {
-                val deviceType = data[0]
-                return when (deviceType) {
-                    DEVICE_TYPE_BOT -> "SwitchBot Bot"
-                    DEVICE_TYPE_METER -> "SwitchBot Meter"
-                    DEVICE_TYPE_METER_PLUS -> "SwitchBot Meter Plus"
-                    DEVICE_TYPE_OUTDOOR_METER -> "SwitchBot Outdoor Meter"
-                    DEVICE_TYPE_CURTAIN -> "SwitchBot Curtain"
-                    DEVICE_TYPE_CURTAIN3 -> "SwitchBot Curtain 3"
-                    DEVICE_TYPE_MOTION_SENSOR -> "SwitchBot Motion Sensor"
-                    DEVICE_TYPE_CONTACT_SENSOR -> "SwitchBot Contact Sensor"
-                    DEVICE_TYPE_PLUG_MINI -> "SwitchBot Plug Mini (US)"
-                    DEVICE_TYPE_PLUG_MINI_JP -> "SwitchBot Plug Mini (JP)"
-                    DEVICE_TYPE_COLOR_BULB -> "SwitchBot Color Bulb"
-                    DEVICE_TYPE_HUMIDIFIER -> "SwitchBot Humidifier"
-                    DEVICE_TYPE_LOCK -> "SwitchBot Lock"
-                    DEVICE_TYPE_HUB2 -> "SwitchBot Hub 2"
-                    DEVICE_TYPE_BLIND_TILT -> "SwitchBot Blind Tilt"
-                    else -> "SwitchBot (0x${String.format("%02X", deviceType)})"
-                }
+        val data = scanRecord.serviceData?.get(SWITCHBOT_SERVICE_UUID)
+        if (data != null && data.isNotEmpty()) {
+            val deviceType = data[0]
+            return when (deviceType) {
+                DEVICE_TYPE_BOT -> "SwitchBot Bot"
+                DEVICE_TYPE_METER -> "SwitchBot Meter"
+                DEVICE_TYPE_METER_PLUS -> "SwitchBot Meter Plus"
+                DEVICE_TYPE_OUTDOOR_METER -> "SwitchBot Outdoor Meter"
+                DEVICE_TYPE_CURTAIN -> "SwitchBot Curtain"
+                DEVICE_TYPE_CURTAIN3 -> "SwitchBot Curtain 3"
+                DEVICE_TYPE_MOTION_SENSOR -> "SwitchBot Motion Sensor"
+                DEVICE_TYPE_CONTACT_SENSOR -> "SwitchBot Contact Sensor"
+                DEVICE_TYPE_PLUG_MINI -> "SwitchBot Plug Mini (US)"
+                DEVICE_TYPE_PLUG_MINI_JP -> "SwitchBot Plug Mini (JP)"
+                DEVICE_TYPE_COLOR_BULB -> "SwitchBot Color Bulb"
+                DEVICE_TYPE_HUMIDIFIER -> "SwitchBot Humidifier"
+                DEVICE_TYPE_LOCK -> "SwitchBot Lock"
+                DEVICE_TYPE_HUB2 -> "SwitchBot Hub 2"
+                DEVICE_TYPE_BLIND_TILT -> "SwitchBot Blind Tilt"
+                else -> "SwitchBot (0x${String.format("%02X", deviceType)})"
             }
         }
 

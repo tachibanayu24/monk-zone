@@ -22,6 +22,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -79,6 +82,8 @@ class HomeViewModel @Inject constructor(
     private var scanJob: Job? = null
     private var progressJob: Job? = null
     private var statusUpdateJob: Job? = null
+    private var rssiObserveJob: Job? = null
+    private var monitoringStatusObserveJob: Job? = null
 
     init {
         // Start observing service status
@@ -90,64 +95,61 @@ class HomeViewModel @Inject constructor(
 
     private fun observeDeviceMonitor() {
         // Observe RSSI from monitor directly
-        viewModelScope.launch {
+        rssiObserveJob = viewModelScope.launch {
             bleDeviceMonitor.currentRssi.collect { rssi ->
                 _currentRssi.value = rssi
             }
         }
 
         // Observe monitoring status from monitor directly
-        viewModelScope.launch {
+        monitoringStatusObserveJob = viewModelScope.launch {
             bleDeviceMonitor.monitoringStatus.collect { status ->
                 _monitoringStatus.value = status
             }
         }
     }
 
+    /**
+     * Creates a flow that polls for the current service instance every 2 seconds.
+     * This is necessary because the service is managed by the system and we need
+     * to detect when it starts/stops.
+     */
+    private fun serviceInstanceFlow() = flow {
+        while (true) {
+            emit(MonkZoneAccessibilityService.instance)
+            delay(2000)
+        }
+    }.distinctUntilChanged()
+
     private fun startStatusObservation() {
-        // Observe service instance changes and collect status flows
+        // Observe service instance changes using flatMapLatest
+        // When service instance changes, automatically cancel previous collectors
         statusUpdateJob = viewModelScope.launch {
-            var lastService: MonkZoneAccessibilityService? = null
-            var unlockJob: Job? = null
-            var remainingJob: Job? = null
-            var blockedJob: Job? = null
-
-            while (true) {
-                val currentService = MonkZoneAccessibilityService.instance
-
-                if (currentService != lastService) {
-                    // Service instance changed, update observers
-                    unlockJob?.cancel()
-                    remainingJob?.cancel()
-                    blockedJob?.cancel()
-
-                    if (currentService != null) {
-                        // Collect from service flows
-                        unlockJob = launch {
-                            currentService.isTemporarilyUnlockedFlow.collect { value ->
-                                _isTemporarilyUnlocked.value = value
-                            }
+            serviceInstanceFlow().collectLatest { service ->
+                if (service != null) {
+                    // Launch parallel collectors for all service status flows
+                    // These will be automatically cancelled when service changes
+                    launch {
+                        service.isTemporarilyUnlockedFlow.collect { value ->
+                            _isTemporarilyUnlocked.value = value
                         }
-                        remainingJob = launch {
-                            currentService.unlockRemainingSeconds.collect { value ->
-                                _unlockRemainingSeconds.value = value
-                            }
-                        }
-                        blockedJob = launch {
-                            currentService.isBlocked.collect { value ->
-                                _isBlocked.value = value
-                            }
-                        }
-                    } else {
-                        _isTemporarilyUnlocked.value = false
-                        _unlockRemainingSeconds.value = 0
-                        _isBlocked.value = false
                     }
-                    lastService = currentService
+                    launch {
+                        service.unlockRemainingSeconds.collect { value ->
+                            _unlockRemainingSeconds.value = value
+                        }
+                    }
+                    launch {
+                        service.isBlocked.collect { value ->
+                            _isBlocked.value = value
+                        }
+                    }
+                } else {
+                    // Service is null, reset all states
+                    _isTemporarilyUnlocked.value = false
+                    _unlockRemainingSeconds.value = 0
+                    _isBlocked.value = false
                 }
-
-                // Check for service instance changes every 2 seconds
-                delay(2000)
             }
         }
     }
@@ -297,5 +299,7 @@ class HomeViewModel @Inject constructor(
         super.onCleared()
         stopScan()
         statusUpdateJob?.cancel()
+        rssiObserveJob?.cancel()
+        monitoringStatusObserveJob?.cancel()
     }
 }

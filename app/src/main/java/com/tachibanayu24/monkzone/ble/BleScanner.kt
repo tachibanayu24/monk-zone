@@ -26,7 +26,40 @@ data class ScannedDevice(
     val isSwitchBot: Boolean,
     val deviceType: String,
     val sensorData: SwitchBotSensorData?
-)
+) {
+    companion object {
+        /**
+         * Factory method to create ScannedDevice from BLE scan result.
+         * Centralizes device parsing logic to avoid duplication.
+         */
+        fun fromScanResult(
+            address: String,
+            deviceName: String?,
+            scanRecordDeviceName: String?,
+            rssi: Int,
+            scanRecord: android.bluetooth.le.ScanRecord?
+        ): ScannedDevice {
+            val isSwitchBot = SwitchBotParser.isSwitchBotDevice(scanRecord)
+            val sensorData = if (isSwitchBot) {
+                SwitchBotParser.parseOutdoorMeter(scanRecord)
+            } else null
+            val deviceType = if (isSwitchBot) {
+                SwitchBotParser.getDeviceTypeName(scanRecord)
+            } else {
+                "BLE Device"
+            }
+
+            return ScannedDevice(
+                macAddress = address,
+                name = deviceName ?: scanRecordDeviceName,
+                rssi = rssi,
+                isSwitchBot = isSwitchBot,
+                deviceType = deviceType,
+                sensorData = sensorData
+            )
+        }
+    }
+}
 
 @Singleton
 class BleScanner @Inject constructor(
@@ -57,26 +90,13 @@ class BleScanner @Inject constructor(
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device
                 val scanRecord = result.scanRecord
-
-                val isSwitchBot = SwitchBotParser.isSwitchBotDevice(scanRecord)
-                val sensorData = if (isSwitchBot) {
-                    SwitchBotParser.parseOutdoorMeter(scanRecord)
-                } else null
-                val deviceType = if (isSwitchBot) {
-                    SwitchBotParser.getDeviceTypeName(scanRecord)
-                } else {
-                    "BLE Device"
-                }
-
-                val scannedDevice = ScannedDevice(
-                    macAddress = device.address,
-                    name = device.name ?: scanRecord?.deviceName,
+                val scannedDevice = ScannedDevice.fromScanResult(
+                    address = device.address,
+                    deviceName = device.name,
+                    scanRecordDeviceName = scanRecord?.deviceName,
                     rssi = result.rssi,
-                    isSwitchBot = isSwitchBot,
-                    deviceType = deviceType,
-                    sensorData = sensorData
+                    scanRecord = scanRecord
                 )
-
                 trySend(scannedDevice)
             }
 
@@ -125,25 +145,13 @@ class BleScanner @Inject constructor(
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device
                 val scanRecord = result.scanRecord
-                val isSwitchBot = SwitchBotParser.isSwitchBotDevice(scanRecord)
-                val sensorData = if (isSwitchBot) {
-                    SwitchBotParser.parseOutdoorMeter(scanRecord)
-                } else null
-                val deviceType = if (isSwitchBot) {
-                    SwitchBotParser.getDeviceTypeName(scanRecord)
-                } else {
-                    "BLE Device"
-                }
-
-                val scannedDevice = ScannedDevice(
-                    macAddress = device.address,
-                    name = device.name ?: scanRecord?.deviceName,
+                val scannedDevice = ScannedDevice.fromScanResult(
+                    address = device.address,
+                    deviceName = device.name,
+                    scanRecordDeviceName = scanRecord?.deviceName,
                     rssi = result.rssi,
-                    isSwitchBot = isSwitchBot,
-                    deviceType = deviceType,
-                    sensorData = sensorData
+                    scanRecord = scanRecord
                 )
-
                 Timber.d("Device scanned: ${device.address}, RSSI: ${result.rssi}")
                 trySend(scannedDevice)
             }

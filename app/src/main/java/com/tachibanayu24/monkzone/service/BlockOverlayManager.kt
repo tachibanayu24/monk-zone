@@ -168,6 +168,8 @@ class BlockOverlayManager(
         if (!initSuccess) {
             Timber.e("Failed to initialize speech recognition")
             escapeHint?.text = "音声認識が利用できません"
+            // Clean up failed speech recognition manager to prevent resource leak
+            speechRecognitionManager?.destroy()
             speechRecognitionManager = null
             // Show emergency escape immediately if speech recognition fails
             showEmergencyEscapeSection()

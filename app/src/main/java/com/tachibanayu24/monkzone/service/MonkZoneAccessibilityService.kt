@@ -56,10 +56,13 @@ class MonkZoneAccessibilityService : AccessibilityService() {
     private var deviceUpdateJob: Job? = null
     private var monitoringStatusJob: Job? = null
     private var tempUnlockJob: Job? = null
+    private var deviceLostCheckJob: Job? = null
+    private var lastDeviceUpdateTimestamp = 0L
 
     companion object {
         private const val CHANNEL_ID = "monk_zone_service"
         private const val NOTIFICATION_ID = 1
+        private const val DEVICE_LOST_TIMEOUT_MS = 30_000L // 30 seconds
 
         var instance: MonkZoneAccessibilityService? = null
             private set
@@ -68,7 +71,6 @@ class MonkZoneAccessibilityService : AccessibilityService() {
     }
 
     private lateinit var overlayManager: BlockOverlayManager
-    private lateinit var escapeDetector: EscapeSequenceDetector
     private val rssiThresholdManager = RssiThresholdManager()
 
     private var isTemporarilyUnlocked = false
@@ -107,9 +109,6 @@ class MonkZoneAccessibilityService : AccessibilityService() {
 
         overlayManager = BlockOverlayManager(
             service = this,
-            onEscapeTriggered = { onEscapeSequenceDetected() }
-        )
-        escapeDetector = EscapeSequenceDetector(
             onEscapeTriggered = { onEscapeSequenceDetected() }
         )
 
@@ -164,6 +163,7 @@ class MonkZoneAccessibilityService : AccessibilityService() {
                     if (previousMac != device?.macAddress) {
                         rssiThresholdManager.reset()
                         _currentRssi.value = null
+                        lastDeviceUpdateTimestamp = 0L
 
                         if (device != null) {
                             bleDeviceMonitor.startMonitoring(device.macAddress)
@@ -183,18 +183,11 @@ class MonkZoneAccessibilityService : AccessibilityService() {
     }
 
     private fun startObservingMonitor() {
-        // Observe RSSI updates from monitor
+        // Observe RSSI updates from monitor (also updates _currentRssi in onDeviceScanned)
         deviceUpdateJob?.cancel()
         deviceUpdateJob = serviceScope.launch {
             bleDeviceMonitor.deviceUpdates.collect { device ->
                 onDeviceScanned(device)
-            }
-        }
-
-        // Also observe direct RSSI updates for faster UI response
-        serviceScope.launch {
-            bleDeviceMonitor.currentRssi.collect { rssi ->
-                _currentRssi.value = rssi
             }
         }
 
@@ -206,9 +199,38 @@ class MonkZoneAccessibilityService : AccessibilityService() {
                 Timber.d("Monitoring status changed: $status")
             }
         }
+
+        // Check for device lost (no updates for 30 seconds while blocked)
+        deviceLostCheckJob?.cancel()
+        deviceLostCheckJob = serviceScope.launch {
+            while (true) {
+                delay(5000) // Check every 5 seconds
+
+                if (_isBlocked.value && lastDeviceUpdateTimestamp > 0) {
+                    val timeSinceLastUpdate = System.currentTimeMillis() - lastDeviceUpdateTimestamp
+                    if (timeSinceLastUpdate > DEVICE_LOST_TIMEOUT_MS) {
+                        Timber.d("Device lost (no update for ${timeSinceLastUpdate}ms), unblocking")
+                        _isBlocked.value = false
+                        overlayManager.hideOverlay()
+                        cancelNotification()
+                        rssiThresholdManager.reset()
+                        _currentRssi.value = null
+                    }
+                }
+            }
+        }
     }
 
     private fun onDeviceScanned(device: ScannedDevice) {
+        // Update timestamp for device lost detection
+        lastDeviceUpdateTimestamp = System.currentTimeMillis()
+
+        // Log for debugging background operation
+        Timber.d("Device scanned in background: ${device.macAddress}, RSSI: ${device.rssi}")
+
+        // Update current RSSI for UI
+        _currentRssi.value = device.rssi
+
         // Update RSSI in database
         serviceScope.launch {
             deviceRepository.updateRssi(device.macAddress, device.rssi)
@@ -315,10 +337,8 @@ class MonkZoneAccessibilityService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        // Only intercept keys when overlay is actually shown (single source of truth)
+        // Consume all key events when overlay is shown to prevent interaction
         if (overlayManager.isOverlayShown()) {
-            escapeDetector.onKeyEvent(event.keyCode, event.action)
-            // Always consume key events when blocked
             return true
         }
         return super.onKeyEvent(event)
@@ -343,6 +363,7 @@ class MonkZoneAccessibilityService : AccessibilityService() {
         deviceUpdateJob?.cancel()
         monitoringStatusJob?.cancel()
         tempUnlockJob?.cancel()
+        deviceLostCheckJob?.cancel()
         serviceScope.cancel()
 
         overlayManager.destroy()

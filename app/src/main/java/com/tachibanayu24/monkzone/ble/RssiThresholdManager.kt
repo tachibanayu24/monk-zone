@@ -16,30 +16,32 @@ class RssiThresholdManager(
     }
 
     fun update(rssi: Int): Boolean {
-        // Add to history for smoothing
+        // Add to history for smoothing (used for exit detection only)
         rssiHistory.add(rssi)
         if (rssiHistory.size > maxHistorySize) {
             rssiHistory.removeAt(0)
         }
-
-        // Use average RSSI for more stable detection
-        // If history is empty (shouldn't happen but be safe), use the current RSSI
-        val averageRssi = if (rssiHistory.isEmpty()) rssi else rssiHistory.average().toInt()
 
         val enterThreshold = threshold
         val exitThreshold = threshold - hysteresis
 
         val wasInZone = isInZone
 
+        // Enter zone: use current RSSI for immediate response
+        // Exit zone: use average RSSI to prevent flickering
+        val averageRssi = if (rssiHistory.isEmpty()) rssi else rssiHistory.average().toInt()
+
         isInZone = when {
-            averageRssi >= enterThreshold -> true
+            // Immediate block when current RSSI exceeds threshold
+            rssi >= enterThreshold -> true
+            // Delayed unblock using average RSSI
             averageRssi < exitThreshold -> false
             else -> isInZone  // Stay in current state (hysteresis zone)
         }
 
         // Only log when zone state actually changes (reduces log spam)
         if (wasInZone != isInZone) {
-            Timber.d("Zone: ${if (isInZone) "ENTERED" else "EXITED"} (RSSI: $averageRssi, threshold: $threshold)")
+            Timber.d("Zone: ${if (isInZone) "ENTERED" else "EXITED"} (current: $rssi, avg: $averageRssi, threshold: $threshold)")
         }
 
         return isInZone

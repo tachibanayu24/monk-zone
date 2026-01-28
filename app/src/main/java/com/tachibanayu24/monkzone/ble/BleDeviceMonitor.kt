@@ -146,8 +146,8 @@ class BleDeviceMonitor @Inject constructor(
                 if (!isMonitoring) return
 
                 val device = result.device
-                // Filter by MAC address
-                if (!device.address.equals(mac, ignoreCase = true)) return
+                // Filter by MAC address (Android always returns uppercase MAC addresses)
+                if (device.address != mac) return
 
                 // Update timestamp
                 lastUpdateTimestamp = System.currentTimeMillis()
@@ -156,25 +156,14 @@ class BleDeviceMonitor @Inject constructor(
                 _currentRssi.value = rssi
                 _monitoringStatus.value = MonitoringStatus.ACTIVE
 
-                // Parse device info
+                // Parse device info using factory method
                 val scanRecord = result.scanRecord
-                val isSwitchBot = SwitchBotParser.isSwitchBotDevice(scanRecord)
-                val sensorData = if (isSwitchBot) {
-                    SwitchBotParser.parseOutdoorMeter(scanRecord)
-                } else null
-                val deviceType = if (isSwitchBot) {
-                    SwitchBotParser.getDeviceTypeName(scanRecord)
-                } else {
-                    "BLE Device"
-                }
-
-                val scannedDevice = ScannedDevice(
-                    macAddress = device.address,
-                    name = device.name ?: scanRecord?.deviceName,
+                val scannedDevice = ScannedDevice.fromScanResult(
+                    address = device.address,
+                    deviceName = device.name,
+                    scanRecordDeviceName = scanRecord?.deviceName,
                     rssi = rssi,
-                    isSwitchBot = isSwitchBot,
-                    deviceType = deviceType,
-                    sensorData = sensorData
+                    scanRecord = scanRecord
                 )
 
                 _deviceUpdates.tryEmit(scannedDevice)
