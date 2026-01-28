@@ -9,12 +9,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,14 +58,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.tachibanayu24.monkzone.R
 import com.tachibanayu24.monkzone.ble.ScannedDevice
 import com.tachibanayu24.monkzone.data.entity.BleDevice
-import com.tachibanayu24.monkzone.service.MonkZoneAccessibilityService
 import com.tachibanayu24.monkzone.ui.theme.BlockedRed
 import com.tachibanayu24.monkzone.ui.theme.SafeGreen
 import com.tachibanayu24.monkzone.util.RssiUtil
@@ -114,9 +117,9 @@ fun HomeScreen(
         isAccessibilityEnabled = viewModel.isAccessibilityServiceEnabled()
     }
 
-    // Get current RSSI from service
-    val currentRssi = MonkZoneAccessibilityService.instance?.currentRssi?.collectAsState()?.value
-    val isBlocked = MonkZoneAccessibilityService.instance?.isBlocked?.collectAsState()?.value ?: false
+    // Get status from ViewModel (which observes service flows)
+    val currentRssi by viewModel.currentRssi.collectAsState()
+    val isBlocked by viewModel.isBlocked.collectAsState()
 
     Scaffold(
         topBar = {
@@ -341,7 +344,7 @@ private fun StatusCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (isBlocked) "ブロック中" else "通常",
+                    text = if (isBlocked) "ブロック中" else "監視中",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (isBlocked) BlockedRed else SafeGreen
@@ -354,8 +357,16 @@ private fun StatusCard(
             if (selectedDevice != null) {
                 Text(
                     text = "監視デバイス: ${selectedDevice.displayName}",
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
                 )
+                selectedDevice.deviceType?.let { type ->
+                    Text(
+                        text = type,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 Text(
                     text = "MAC: ${selectedDevice.macAddress}",
                     style = MaterialTheme.typography.bodySmall,
@@ -369,48 +380,126 @@ private fun StatusCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            // Distance visualization with hokori (only show when device is selected)
+            if (selectedDevice != null) {
+                Spacer(modifier = Modifier.height(12.dp))
 
-            // RSSI Info
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text(
-                        text = "現在の距離",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = currentRssi?.let { RssiUtil.getDistanceDescription(it) } ?: "---",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = currentRssi?.let { "$it dBm" } ?: "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "しきい値",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = RssiUtil.getDistanceDescription(rssiThreshold),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "$rssiThreshold dBm",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                ProximityIndicator(
+                    currentRssi = currentRssi,
+                    rssiThreshold = rssiThreshold,
+                    isBlocked = isBlocked
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun ProximityIndicator(
+    currentRssi: Int?,
+    rssiThreshold: Int,
+    isBlocked: Boolean
+) {
+    val rssiMin = -95f
+    val rssiMax = -35f
+
+    // Calculate positions (0 = far/left, 1 = near/right)
+    fun rssiToPosition(rssi: Int): Float {
+        return ((rssi - rssiMin) / (rssiMax - rssiMin)).coerceIn(0f, 1f)
+    }
+
+    val thresholdPosition = rssiToPosition(rssiThreshold)
+    val currentPosition = currentRssi?.let { rssiToPosition(it) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // Labels
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "遠い",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "近い",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Track with hokori
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+        ) {
+            val trackWidth = constraints.maxWidth
+            val density = LocalDensity.current
+            val thresholdOffsetPx = (trackWidth * thresholdPosition).toInt()
+
+            // Safe zone (left of threshold) - green
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(thresholdPosition)
+                    .height(8.dp)
+                    .align(Alignment.CenterStart)
+                    .clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp))
+                    .background(SafeGreen.copy(alpha = 0.3f))
+            )
+
+            // Block zone (right of threshold) - red
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(1f - thresholdPosition)
+                    .height(8.dp)
+                    .align(Alignment.CenterEnd)
+                    .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                    .background(BlockedRed.copy(alpha = 0.3f))
+            )
+
+            // Threshold marker (vertical line)
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(thresholdOffsetPx - with(density) { 1.dp.roundToPx() }, 0) }
+                    .width(2.dp)
+                    .height(16.dp)
+                    .align(Alignment.CenterStart)
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant)
+            )
+
+            // Hokori icon at current position
+            currentPosition?.let { pos ->
+                val hokoriOffsetPx = (trackWidth * pos).toInt()
+                val hokoriSize = if (isBlocked) 36.dp else 28.dp
+
+                Image(
+                    painter = painterResource(id = R.drawable.hokori_overlay),
+                    contentDescription = "Current position",
+                    modifier = Modifier
+                        .offset { IntOffset(hokoriOffsetPx - with(density) { (hokoriSize / 2).roundToPx() }, 0) }
+                        .size(hokoriSize)
+                        .align(Alignment.CenterStart),
+                    colorFilter = if (isBlocked) ColorFilter.tint(BlockedRed) else null
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Current RSSI value
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = currentRssi?.let { "$it dBm" } ?: "検出中...",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isBlocked) BlockedRed else MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -659,6 +748,13 @@ private fun SavedDeviceItem(
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium
                 )
+                device.deviceType?.let { type ->
+                    Text(
+                        text = type,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 if (device.customName != null && device.name != null) {
                     Text(
                         text = "元の名前: ${device.name}",

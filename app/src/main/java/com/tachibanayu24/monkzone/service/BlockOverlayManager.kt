@@ -30,6 +30,16 @@ class BlockOverlayManager(
     private var currentMessage: String = "修行の時間です"
     private var failureCount: Int = 0
 
+    // Cached UI elements (cleared when overlay is hidden)
+    private var cachedMessageView: TextView? = null
+    private var cachedEscapeHint: TextView? = null
+    private var cachedMicButton: ImageButton? = null
+    private var cachedEmergencySection: LinearLayout? = null
+
+    // Handler for emergency button long press
+    private val emergencyHandler = Handler(Looper.getMainLooper())
+    private var emergencyLongPressRunnable: Runnable? = null
+
     companion object {
         private const val MAX_FAILURES_BEFORE_FALLBACK = 3
         private const val LONG_PRESS_DURATION_MS = 3000L
@@ -51,12 +61,9 @@ class BlockOverlayManager(
         currentMessage = message
         currentEscapePhrase = escapePhrase
 
-        // Update UI if overlay is shown
-        overlayView?.let { view ->
-            view.findViewById<TextView>(R.id.overlay_message)?.text = message
-            view.findViewById<TextView>(R.id.escape_hint)?.text =
-                "長押ししながら「$escapePhrase」と言う"
-        }
+        // Update UI if overlay is shown (use cached views)
+        cachedMessageView?.text = message
+        cachedEscapeHint?.text = "長押ししながら「$escapePhrase」と言う"
     }
 
     fun showOverlay() {
@@ -68,17 +75,22 @@ class BlockOverlayManager(
         try {
             overlayView = LayoutInflater.from(service).inflate(R.layout.overlay_block, null)
 
+            // Cache UI elements
+            cachedMessageView = overlayView?.findViewById(R.id.overlay_message)
+            cachedEscapeHint = overlayView?.findViewById(R.id.escape_hint)
+            cachedMicButton = overlayView?.findViewById(R.id.mic_button)
+            cachedEmergencySection = overlayView?.findViewById(R.id.emergency_escape_section)
+
             // Set the hokori image
             overlayView?.findViewById<ImageView>(R.id.overlay_image)?.apply {
                 setImageResource(R.drawable.hokori_overlay)
             }
 
             // Set message
-            overlayView?.findViewById<TextView>(R.id.overlay_message)?.text = currentMessage
+            cachedMessageView?.text = currentMessage
 
             // Set escape hint
-            overlayView?.findViewById<TextView>(R.id.escape_hint)?.text =
-                "長押ししながら「$currentEscapePhrase」と言う"
+            cachedEscapeHint?.text = "長押ししながら「$currentEscapePhrase」と言う"
 
             // Reset failure count
             failureCount = 0
@@ -100,9 +112,9 @@ class BlockOverlayManager(
     }
 
     private fun setupMicButton() {
-        val micButton = overlayView?.findViewById<ImageButton>(R.id.mic_button) ?: return
+        val micButton = cachedMicButton ?: return
         val listeningIndicator = overlayView?.findViewById<TextView>(R.id.listening_indicator)
-        val escapeHint = overlayView?.findViewById<TextView>(R.id.escape_hint)
+        val escapeHint = cachedEscapeHint
 
         // Initialize speech recognition
         speechRecognitionManager = SpeechRecognitionManager(
@@ -146,9 +158,17 @@ class BlockOverlayManager(
             }
         )
 
-        if (!speechRecognitionManager!!.initialize()) {
+        val initSuccess = try {
+            speechRecognitionManager?.initialize() ?: false
+        } catch (e: Exception) {
+            Timber.e(e, "Exception during speech recognition initialization")
+            false
+        }
+
+        if (!initSuccess) {
             Timber.e("Failed to initialize speech recognition")
             escapeHint?.text = "音声認識が利用できません"
+            speechRecognitionManager = null
             // Show emergency escape immediately if speech recognition fails
             showEmergencyEscapeSection()
         }
@@ -172,24 +192,22 @@ class BlockOverlayManager(
 
     private fun setupEmergencyEscapeButton() {
         val emergencyButton = overlayView?.findViewById<Button>(R.id.emergency_escape_button) ?: return
-        val handler = Handler(Looper.getMainLooper())
-        var longPressRunnable: Runnable? = null
 
         emergencyButton.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     emergencyButton.text = "押し続けて..."
-                    longPressRunnable = Runnable {
+                    emergencyLongPressRunnable = Runnable {
                         Timber.d("Emergency long press escape triggered!")
                         onEscapeTriggered()
                     }
-                    handler.postDelayed(longPressRunnable!!, LONG_PRESS_DURATION_MS)
+                    emergencyHandler.postDelayed(emergencyLongPressRunnable!!, LONG_PRESS_DURATION_MS)
                     true
                 }
                 MotionEvent.ACTION_UP,
                 MotionEvent.ACTION_CANCEL -> {
                     emergencyButton.text = "3秒長押しで解除"
-                    longPressRunnable?.let { handler.removeCallbacks(it) }
+                    emergencyLongPressRunnable?.let { emergencyHandler.removeCallbacks(it) }
                     true
                 }
                 else -> false
@@ -209,16 +227,25 @@ class BlockOverlayManager(
     }
 
     private fun showEmergencyEscapeSection() {
-        overlayView?.findViewById<LinearLayout>(R.id.emergency_escape_section)?.visibility = View.VISIBLE
+        cachedEmergencySection?.visibility = View.VISIBLE
     }
 
     fun hideOverlay() {
         overlayView?.let { view ->
             try {
+                // Clear handler callbacks to prevent leaks
+                emergencyLongPressRunnable?.let { emergencyHandler.removeCallbacks(it) }
+                emergencyLongPressRunnable = null
+
                 speechRecognitionManager?.destroy()
                 speechRecognitionManager = null
                 windowManager.removeView(view)
                 overlayView = null
+                // Clear cached UI elements
+                cachedMessageView = null
+                cachedEscapeHint = null
+                cachedMicButton = null
+                cachedEmergencySection = null
                 Timber.d("Block overlay hidden")
             } catch (e: Exception) {
                 Timber.e(e, "Failed to hide overlay")
@@ -229,8 +256,7 @@ class BlockOverlayManager(
     fun isOverlayShown(): Boolean = overlayView != null
 
     fun destroy() {
-        speechRecognitionManager?.destroy()
-        speechRecognitionManager = null
+        // hideOverlay() already handles speechRecognitionManager cleanup
         hideOverlay()
     }
 }

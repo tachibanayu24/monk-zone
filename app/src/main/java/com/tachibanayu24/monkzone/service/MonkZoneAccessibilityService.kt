@@ -33,6 +33,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -53,6 +54,19 @@ class MonkZoneAccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var scanJob: Job? = null
     private var tempUnlockJob: Job? = null
+    private var scanRetryCount: Int = 0
+
+    companion object {
+        private const val CHANNEL_ID = "monk_zone_service"
+        private const val NOTIFICATION_ID = 1
+        private const val MAX_SCAN_RETRIES = 5
+        private const val SCAN_RETRY_DELAY_MS = 5000L
+
+        var instance: MonkZoneAccessibilityService? = null
+            private set
+
+        fun isRunning(): Boolean = instance != null
+    }
 
     private lateinit var overlayManager: BlockOverlayManager
     private lateinit var escapeDetector: EscapeSequenceDetector
@@ -124,20 +138,15 @@ class MonkZoneAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Observe overlay message changes
+        // Observe overlay settings changes (combine both to avoid partial updates)
         serviceScope.launch {
-            settingsRepository.overlayMessage.collectLatest { message ->
-                val phrase = settingsRepository.escapePhrase.first()
-                overlayManager.updateSettings(message, phrase)
-            }
-        }
-
-        // Observe escape phrase changes
-        serviceScope.launch {
-            settingsRepository.escapePhrase.collectLatest { phrase ->
-                val message = settingsRepository.overlayMessage.first()
-                overlayManager.updateSettings(message, phrase)
-            }
+            combine(
+                settingsRepository.overlayMessage,
+                settingsRepository.escapePhrase
+            ) { msg, phrase -> Pair(msg, phrase) }
+                .collectLatest { (msg, phrase) ->
+                    overlayManager.updateSettings(msg, phrase)
+                }
         }
 
         // Observe selected device changes
@@ -150,6 +159,13 @@ class MonkZoneAccessibilityService : AccessibilityService() {
                 } else {
                     Timber.d("No device selected")
                     stopScanning()
+                    // Hide overlay and reset state when device is deselected
+                    if (_isBlocked.value) {
+                        _isBlocked.value = false
+                        overlayManager.hideOverlay()
+                        updateNotification(false)
+                        Timber.d("Overlay hidden due to device deselection")
+                    }
                 }
             }
         }
@@ -165,19 +181,28 @@ class MonkZoneAccessibilityService : AccessibilityService() {
     }
 
     private fun startScanning() {
-        val mac = selectedDeviceMac ?: return
+        val mac = selectedDeviceMac ?: run {
+            Timber.w("Cannot start scanning: no device selected")
+            return
+        }
 
         scanJob = serviceScope.launch {
-            Timber.d("Starting BLE scan for: $mac")
+            Timber.d("Starting BLE scan for: $mac (retry count: $scanRetryCount)")
             try {
+                scanRetryCount = 0 // Reset on successful start
                 bleScanner.scanForSpecificDevice(mac).collect { device ->
                     onDeviceScanned(device)
                 }
             } catch (e: Exception) {
                 Timber.e(e, "BLE scan error")
-                // Retry after delay
-                delay(5000)
-                startScanning()
+                scanRetryCount++
+                if (scanRetryCount < MAX_SCAN_RETRIES) {
+                    Timber.d("Retrying scan in ${SCAN_RETRY_DELAY_MS}ms (attempt $scanRetryCount/$MAX_SCAN_RETRIES)")
+                    delay(SCAN_RETRY_DELAY_MS)
+                    startScanning()
+                } else {
+                    Timber.e("Max scan retries reached, stopping scan attempts")
+                }
             }
         }
     }
@@ -188,6 +213,7 @@ class MonkZoneAccessibilityService : AccessibilityService() {
     }
 
     private fun onDeviceScanned(device: ScannedDevice) {
+        Timber.d("onDeviceScanned: ${device.macAddress}, RSSI: ${device.rssi}, current threshold: ${rssiThresholdManager.isCurrentlyInZone()}")
         _currentRssi.value = device.rssi
 
         // Update RSSI in database
@@ -243,6 +269,22 @@ class MonkZoneAccessibilityService : AccessibilityService() {
             _isTemporarilyUnlockedFlow.value = false
             _unlockRemainingSeconds.value = 0
             Timber.d("Temporary unlock expired")
+
+            // Re-evaluate block state based on current RSSI
+            checkAndReblock()
+        }
+    }
+
+    private fun checkAndReblock() {
+        // Check if we should block based on current RSSI state
+        val shouldBlock = rssiThresholdManager.isCurrentlyInZone()
+        Timber.d("Re-evaluating block state: shouldBlock=$shouldBlock, isTemporarilyUnlocked=$isTemporarilyUnlocked")
+
+        if (shouldBlock && !isTemporarilyUnlocked) {
+            _isBlocked.value = true
+            overlayManager.showOverlay()
+            updateNotification(true)
+            Timber.d("Re-blocked after temporary unlock expired")
         }
     }
 
@@ -285,10 +327,10 @@ class MonkZoneAccessibilityService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        // Only intercept keys when overlay is shown
-        if (_isBlocked.value || overlayManager.isOverlayShown()) {
-            val consumed = escapeDetector.onKeyEvent(event.keyCode, event.action)
-            // Always consume key events when blocked (except for escape sequence)
+        // Only intercept keys when overlay is actually shown (single source of truth)
+        if (overlayManager.isOverlayShown()) {
+            escapeDetector.onKeyEvent(event.keyCode, event.action)
+            // Always consume key events when blocked
             return true
         }
         return super.onKeyEvent(event)
@@ -359,15 +401,5 @@ class MonkZoneAccessibilityService : AccessibilityService() {
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
-    }
-
-    companion object {
-        private const val CHANNEL_ID = "monk_zone_service"
-        private const val NOTIFICATION_ID = 1
-
-        var instance: MonkZoneAccessibilityService? = null
-            private set
-
-        fun isRunning(): Boolean = instance != null
     }
 }

@@ -23,7 +23,8 @@ class RssiThresholdManager(
         }
 
         // Use average RSSI for more stable detection
-        val averageRssi = rssiHistory.average().toInt()
+        // If history is empty (shouldn't happen but be safe), use the current RSSI
+        val averageRssi = if (rssiHistory.isEmpty()) rssi else rssiHistory.average().toInt()
 
         val enterThreshold = threshold
         val exitThreshold = threshold - hysteresis

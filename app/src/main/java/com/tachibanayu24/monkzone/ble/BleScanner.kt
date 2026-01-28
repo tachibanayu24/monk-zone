@@ -124,29 +124,28 @@ class BleScanner @Inject constructor(
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device
-                if (device.address.equals(macAddress, ignoreCase = true)) {
-                    val scanRecord = result.scanRecord
-                    val isSwitchBot = SwitchBotParser.isSwitchBotDevice(scanRecord)
-                    val sensorData = if (isSwitchBot) {
-                        SwitchBotParser.parseOutdoorMeter(scanRecord)
-                    } else null
-                    val deviceType = if (isSwitchBot) {
-                        SwitchBotParser.getDeviceTypeName(scanRecord)
-                    } else {
-                        "BLE Device"
-                    }
-
-                    val scannedDevice = ScannedDevice(
-                        macAddress = device.address,
-                        name = device.name ?: scanRecord?.deviceName,
-                        rssi = result.rssi,
-                        isSwitchBot = isSwitchBot,
-                        deviceType = deviceType,
-                        sensorData = sensorData
-                    )
-
-                    trySend(scannedDevice)
+                val scanRecord = result.scanRecord
+                val isSwitchBot = SwitchBotParser.isSwitchBotDevice(scanRecord)
+                val sensorData = if (isSwitchBot) {
+                    SwitchBotParser.parseOutdoorMeter(scanRecord)
+                } else null
+                val deviceType = if (isSwitchBot) {
+                    SwitchBotParser.getDeviceTypeName(scanRecord)
+                } else {
+                    "BLE Device"
                 }
+
+                val scannedDevice = ScannedDevice(
+                    macAddress = device.address,
+                    name = device.name ?: scanRecord?.deviceName,
+                    rssi = result.rssi,
+                    isSwitchBot = isSwitchBot,
+                    deviceType = deviceType,
+                    sensorData = sensorData
+                )
+
+                Timber.d("Device scanned: ${device.address}, RSSI: ${result.rssi}")
+                trySend(scannedDevice)
             }
 
             override fun onScanFailed(errorCode: Int) {
@@ -155,8 +154,9 @@ class BleScanner @Inject constructor(
             }
         }
 
+        // SCAN_MODE_LOW_LATENCY for real-time RSSI updates
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .setReportDelay(0)
             .build()
 

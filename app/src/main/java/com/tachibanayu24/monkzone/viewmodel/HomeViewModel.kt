@@ -51,6 +51,9 @@ class HomeViewModel @Inject constructor(
     private val _currentRssi = MutableStateFlow<Int?>(null)
     val currentRssi: StateFlow<Int?> = _currentRssi.asStateFlow()
 
+    private val _isBlocked = MutableStateFlow(false)
+    val isBlocked: StateFlow<Boolean> = _isBlocked.asStateFlow()
+
     // Unlock status from service
     private val _isTemporarilyUnlocked = MutableStateFlow(false)
     val isTemporarilyUnlocked: StateFlow<Boolean> = _isTemporarilyUnlocked.asStateFlow()
@@ -77,16 +80,58 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun startStatusObservation() {
+        // Observe service instance changes and collect status flows
         statusUpdateJob = viewModelScope.launch {
+            // Check for service instance periodically, but collect from flows when available
+            var lastService: MonkZoneAccessibilityService? = null
+            var unlockJob: Job? = null
+            var remainingJob: Job? = null
+            var rssiJob: Job? = null
+            var blockedJob: Job? = null
+
             while (true) {
-                MonkZoneAccessibilityService.instance?.let { service ->
-                    _isTemporarilyUnlocked.value = service.isTemporarilyUnlockedFlow.value
-                    _unlockRemainingSeconds.value = service.unlockRemainingSeconds.value
-                } ?: run {
-                    _isTemporarilyUnlocked.value = false
-                    _unlockRemainingSeconds.value = 0
+                val currentService = MonkZoneAccessibilityService.instance
+
+                if (currentService != lastService) {
+                    // Service instance changed, update observers
+                    unlockJob?.cancel()
+                    remainingJob?.cancel()
+                    rssiJob?.cancel()
+                    blockedJob?.cancel()
+
+                    if (currentService != null) {
+                        // Collect from service flows
+                        unlockJob = launch {
+                            currentService.isTemporarilyUnlockedFlow.collect { value ->
+                                _isTemporarilyUnlocked.value = value
+                            }
+                        }
+                        remainingJob = launch {
+                            currentService.unlockRemainingSeconds.collect { value ->
+                                _unlockRemainingSeconds.value = value
+                            }
+                        }
+                        rssiJob = launch {
+                            currentService.currentRssi.collect { value ->
+                                _currentRssi.value = value
+                            }
+                        }
+                        blockedJob = launch {
+                            currentService.isBlocked.collect { value ->
+                                _isBlocked.value = value
+                            }
+                        }
+                    } else {
+                        _isTemporarilyUnlocked.value = false
+                        _unlockRemainingSeconds.value = 0
+                        _currentRssi.value = null
+                        _isBlocked.value = false
+                    }
+                    lastService = currentService
                 }
-                delay(1000)
+
+                // Check for service instance changes every 2 seconds
+                delay(2000)
             }
         }
     }
@@ -178,16 +223,25 @@ class HomeViewModel @Inject constructor(
 
     fun selectDevice(device: ScannedDevice) {
         viewModelScope.launch {
+            // Preserve existing customName if device already exists
+            val existingDevice = deviceRepository.getDeviceByMac(device.macAddress)
+
             // Save device to database
             val bleDevice = BleDevice(
                 macAddress = device.macAddress,
                 name = device.name,
+                deviceType = device.deviceType,
+                customName = existingDevice?.customName,
                 isSelected = true,
                 lastSeenRssi = device.rssi,
                 lastSeenTimestamp = System.currentTimeMillis()
             )
             deviceRepository.saveDevice(bleDevice)
             deviceRepository.selectDevice(device.macAddress)
+
+            // Clear scanned devices list after selection
+            _scannedDevices.value = emptyMap()
+
             Timber.d("Device selected: ${device.macAddress}")
         }
     }
