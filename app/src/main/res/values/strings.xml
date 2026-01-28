@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Monk Zone</string>
+    <string name="accessibility_service_description">Monk Zoneは、特定のBLEデバイスに近づくと画面をブロックします。音量ボタンと電源ボタンの組み合わせで緊急離脱できます。</string>
+
+    <!-- Main Screen -->
+    <string name="scan_devices">デバイスをスキャン</string>
+    <string name="stop_scan">スキャン停止</string>
+    <string name="scanning">スキャン中...</string>
+    <string name="no_devices_found">デバイスが見つかりません</string>
+    <string name="select_device">ブロック用デバイスを選択</string>
+    <string name="current_rssi">現在のRSSI</string>
+    <string name="threshold">しきい値</string>
+    <string name="block_status">ブロック状態</string>
+    <string name="blocked">ブロック中</string>
+    <string name="not_blocked">通常</string>
+
+    <!-- Settings -->
+    <string name="settings">設定</string>
+    <string name="rssi_threshold">RSSIしきい値</string>
+    <string name="rssi_threshold_description">数値が大きいほど近くでブロック開始</string>
+    <string name="escape_sequence">緊急離脱コマンド</string>
+    <string name="escape_sequence_description">音量上↑ 音量上↑ 音量下↓ 音量下↓ 電源⏻ 電源⏻</string>
+    <string name="temporary_unlock_duration">一時解除時間</string>
+    <string name="minutes">分</string>
+
+    <!-- Permissions -->
+    <string name="permission_required">権限が必要です</string>
+    <string name="bluetooth_permission_rationale">BLEデバイスをスキャンするためにBluetooth権限が必要です</string>
+    <string name="location_permission_rationale">BLEスキャンには位置情報権限が必要です</string>
+    <string name="accessibility_permission_rationale">画面ブロックとキー検出にはユーザー補助サービスを有効にする必要があります</string>
+    <string name="grant_permission">権限を付与</string>
+    <string name="open_accessibility_settings">ユーザー補助設定を開く</string>
+
+    <!-- Notification -->
+    <string name="notification_channel_name">Monk Zone監視</string>
+    <string name="notification_channel_description">BLEデバイスの監視状態を表示します</string>
+    <string name="notification_title">Monk Zone 稼働中</string>
+    <string name="notification_text_monitoring">%s を監視中</string>
+    <string name="notification_text_blocked">ブロック中</string>
+</resources>

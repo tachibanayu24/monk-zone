@@ -1,0 +1,286 @@
+package com.tachibanayu24.monkzone.service
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Build
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityEvent
+import androidx.core.app.NotificationCompat
+import com.tachibanayu24.monkzone.MainActivity
+import com.tachibanayu24.monkzone.R
+import com.tachibanayu24.monkzone.ble.BleScanner
+import com.tachibanayu24.monkzone.ble.RssiThresholdManager
+import com.tachibanayu24.monkzone.ble.ScannedDevice
+import com.tachibanayu24.monkzone.data.repository.DeviceRepository
+import com.tachibanayu24.monkzone.data.repository.SettingsRepository
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import timber.log.Timber
+import javax.inject.Inject
+
+@AndroidEntryPoint
+class MonkZoneAccessibilityService : AccessibilityService() {
+
+    @Inject
+    lateinit var bleScanner: BleScanner
+
+    @Inject
+    lateinit var deviceRepository: DeviceRepository
+
+    @Inject
+    lateinit var settingsRepository: SettingsRepository
+
+    private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var scanJob: Job? = null
+    private var tempUnlockJob: Job? = null
+
+    private lateinit var overlayManager: BlockOverlayManager
+    private lateinit var escapeDetector: EscapeSequenceDetector
+    private val rssiThresholdManager = RssiThresholdManager()
+
+    private var isTemporarilyUnlocked = false
+    private var selectedDeviceMac: String? = null
+
+    private val _currentRssi = MutableStateFlow<Int?>(null)
+    val currentRssi = _currentRssi.asStateFlow()
+
+    private val _isBlocked = MutableStateFlow(false)
+    val isBlocked = _isBlocked.asStateFlow()
+
+    override fun onCreate() {
+        super.onCreate()
+        Timber.d("MonkZoneAccessibilityService created")
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        Timber.d("MonkZoneAccessibilityService connected")
+
+        // Configure service
+        serviceInfo = serviceInfo?.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        }
+
+        overlayManager = BlockOverlayManager(this)
+        escapeDetector = EscapeSequenceDetector(
+            onEscapeTriggered = { onEscapeSequenceDetected() }
+        )
+
+        createNotificationChannel()
+        startForegroundNotification()
+
+        // Initialize settings and start monitoring
+        serviceScope.launch {
+            initializeSettings()
+            startDeviceMonitoring()
+        }
+
+        instance = this
+    }
+
+    private suspend fun initializeSettings() {
+        // Load threshold from settings
+        val threshold = settingsRepository.rssiThreshold.first()
+        rssiThresholdManager.updateThreshold(threshold)
+
+        // Observe threshold changes
+        serviceScope.launch {
+            settingsRepository.rssiThreshold.collectLatest { threshold ->
+                rssiThresholdManager.updateThreshold(threshold)
+            }
+        }
+
+        // Observe selected device changes
+        serviceScope.launch {
+            deviceRepository.getSelectedDevice().collectLatest { device ->
+                selectedDeviceMac = device?.macAddress
+                if (device != null) {
+                    Timber.d("Selected device: ${device.macAddress}")
+                    restartScanning()
+                } else {
+                    Timber.d("No device selected")
+                    stopScanning()
+                }
+            }
+        }
+    }
+
+    private fun startDeviceMonitoring() {
+        Timber.d("Starting device monitoring")
+    }
+
+    private fun restartScanning() {
+        stopScanning()
+        startScanning()
+    }
+
+    private fun startScanning() {
+        val mac = selectedDeviceMac ?: return
+
+        scanJob = serviceScope.launch {
+            Timber.d("Starting BLE scan for: $mac")
+            try {
+                bleScanner.scanForSpecificDevice(mac).collect { device ->
+                    onDeviceScanned(device)
+                }
+            } catch (e: Exception) {
+                Timber.e(e, "BLE scan error")
+                // Retry after delay
+                delay(5000)
+                startScanning()
+            }
+        }
+    }
+
+    private fun stopScanning() {
+        scanJob?.cancel()
+        scanJob = null
+    }
+
+    private fun onDeviceScanned(device: ScannedDevice) {
+        _currentRssi.value = device.rssi
+
+        // Update RSSI in database
+        serviceScope.launch {
+            deviceRepository.updateRssi(device.macAddress, device.rssi)
+        }
+
+        // Check if we should block
+        val shouldBlock = rssiThresholdManager.update(device.rssi)
+
+        if (shouldBlock && !isTemporarilyUnlocked) {
+            if (!_isBlocked.value) {
+                _isBlocked.value = true
+                overlayManager.showOverlay()
+                updateNotification(true)
+            }
+        } else {
+            if (_isBlocked.value) {
+                _isBlocked.value = false
+                overlayManager.hideOverlay()
+                updateNotification(false)
+            }
+        }
+    }
+
+    private fun onEscapeSequenceDetected() {
+        Timber.d("Escape sequence detected - temporarily unlocking")
+        isTemporarilyUnlocked = true
+        _isBlocked.value = false
+        overlayManager.hideOverlay()
+        updateNotification(false)
+
+        // Cancel any existing unlock timer
+        tempUnlockJob?.cancel()
+
+        // Start new unlock timer
+        tempUnlockJob = serviceScope.launch {
+            val unlockMinutes = settingsRepository.tempUnlockMinutes.first()
+            Timber.d("Temporary unlock for $unlockMinutes minutes")
+            delay(unlockMinutes * 60 * 1000L)
+            isTemporarilyUnlocked = false
+            Timber.d("Temporary unlock expired")
+        }
+    }
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        // Only intercept keys when overlay is shown
+        if (_isBlocked.value || overlayManager.isOverlayShown()) {
+            val consumed = escapeDetector.onKeyEvent(event.keyCode, event.action)
+            // Always consume key events when blocked (except for escape sequence)
+            return true
+        }
+        return super.onKeyEvent(event)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Not used, but required override
+    }
+
+    override fun onInterrupt() {
+        Timber.d("MonkZoneAccessibilityService interrupted")
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        Timber.d("MonkZoneAccessibilityService destroyed")
+        serviceScope.cancel()
+        overlayManager.destroy()
+        instance = null
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = getString(R.string.notification_channel_description)
+            }
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun startForegroundNotification() {
+        val notification = buildNotification(false)
+        startForeground(NOTIFICATION_ID, notification)
+    }
+
+    private fun updateNotification(isBlocked: Boolean) {
+        val notification = buildNotification(isBlocked)
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(NOTIFICATION_ID, notification)
+    }
+
+    private fun buildNotification(isBlocked: Boolean): Notification {
+        val intent = Intent(this, MainActivity::class.java)
+        val pendingIntent = PendingIntent.getActivity(
+            this, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val text = if (isBlocked) {
+            getString(R.string.notification_text_blocked)
+        } else {
+            selectedDeviceMac?.let { mac ->
+                getString(R.string.notification_text_monitoring, mac.takeLast(8))
+            } ?: "待機中"
+        }
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.notification_title))
+            .setContentText(text)
+            .setSmallIcon(R.drawable.hokori_overlay)
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "monk_zone_service"
+        private const val NOTIFICATION_ID = 1
+
+        var instance: MonkZoneAccessibilityService? = null
+            private set
+
+        fun isRunning(): Boolean = instance != null
+    }
+}
