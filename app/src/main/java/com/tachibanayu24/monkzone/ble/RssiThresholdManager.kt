@@ -45,9 +45,12 @@ class RssiThresholdManager(
     }
 
     fun reset() {
+        Timber.d("RssiThresholdManager reset: wasInZone=$isInZone, historySize=${rssiHistory.size}")
         isInZone = false
         rssiHistory.clear()
     }
 
     fun isCurrentlyInZone(): Boolean = isInZone
+
+    fun getCurrentThreshold(): Int = threshold
 }

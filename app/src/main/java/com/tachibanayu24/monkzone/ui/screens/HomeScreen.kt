@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.tachibanayu24.monkzone.R
+import com.tachibanayu24.monkzone.ble.BleDeviceMonitor
 import com.tachibanayu24.monkzone.ble.ScannedDevice
 import com.tachibanayu24.monkzone.data.entity.BleDevice
 import com.tachibanayu24.monkzone.ui.theme.BlockedRed
@@ -120,6 +121,7 @@ fun HomeScreen(
     // Get status from ViewModel (which observes service flows)
     val currentRssi by viewModel.currentRssi.collectAsState()
     val isBlocked by viewModel.isBlocked.collectAsState()
+    val monitoringStatus by viewModel.monitoringStatus.collectAsState()
 
     Scaffold(
         topBar = {
@@ -168,6 +170,7 @@ fun HomeScreen(
                     currentRssi = currentRssi,
                     rssiThreshold = rssiThreshold,
                     isBlocked = isBlocked,
+                    monitoringStatus = monitoringStatus,
                     onOpenAccessibilitySettings = {
                         viewModel.openAccessibilitySettings(context)
                     }
@@ -286,6 +289,7 @@ private fun StatusCard(
     currentRssi: Int?,
     rssiThreshold: Int,
     isBlocked: Boolean,
+    monitoringStatus: BleDeviceMonitor.MonitoringStatus,
     onOpenAccessibilitySettings: () -> Unit
 ) {
     Card(
@@ -332,23 +336,44 @@ private fun StatusCard(
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
-            // Block Status
+            // Block Status with Monitoring Status
             Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(if (isBlocked) BlockedRed else SafeGreen)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isBlocked) "ブロック中" else "監視中",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isBlocked) BlockedRed else SafeGreen
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(if (isBlocked) BlockedRed else SafeGreen)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isBlocked) "ブロック中" else "監視中",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isBlocked) BlockedRed else SafeGreen
+                    )
+                }
+
+                // Monitoring status indicator (small colored dot)
+                if (selectedDevice != null) {
+                    val statusColor = when (monitoringStatus) {
+                        BleDeviceMonitor.MonitoringStatus.ACTIVE -> SafeGreen
+                        BleDeviceMonitor.MonitoringStatus.ERROR -> BlockedRed
+                        BleDeviceMonitor.MonitoringStatus.RECOVERING -> MaterialTheme.colorScheme.tertiary
+                        BleDeviceMonitor.MonitoringStatus.STARTING -> MaterialTheme.colorScheme.primary
+                        BleDeviceMonitor.MonitoringStatus.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(statusColor)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -380,7 +405,7 @@ private fun StatusCard(
                 )
             }
 
-            // Distance visualization with hokori (only show when device is selected)
+            // Distance visualization (only show when device is selected)
             if (selectedDevice != null) {
                 Spacer(modifier = Modifier.height(12.dp))
 

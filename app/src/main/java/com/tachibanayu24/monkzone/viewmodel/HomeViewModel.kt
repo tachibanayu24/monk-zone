@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.text.TextUtils
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.tachibanayu24.monkzone.ble.BleDeviceMonitor
 import com.tachibanayu24.monkzone.ble.BleScanner
 import com.tachibanayu24.monkzone.ble.ScannedDevice
 import com.tachibanayu24.monkzone.data.entity.BleDevice
@@ -30,6 +31,7 @@ import javax.inject.Inject
 class HomeViewModel @Inject constructor(
     private val application: Application,
     private val bleScanner: BleScanner,
+    private val bleDeviceMonitor: BleDeviceMonitor,
     private val deviceRepository: DeviceRepository,
     private val settingsRepository: SettingsRepository
 ) : AndroidViewModel(application) {
@@ -61,6 +63,10 @@ class HomeViewModel @Inject constructor(
     private val _unlockRemainingSeconds = MutableStateFlow(0L)
     val unlockRemainingSeconds: StateFlow<Long> = _unlockRemainingSeconds.asStateFlow()
 
+    // Monitoring status
+    private val _monitoringStatus = MutableStateFlow(BleDeviceMonitor.MonitoringStatus.IDLE)
+    val monitoringStatus: StateFlow<BleDeviceMonitor.MonitoringStatus> = _monitoringStatus.asStateFlow()
+
     val selectedDevice = deviceRepository.getSelectedDevice()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
@@ -77,16 +83,33 @@ class HomeViewModel @Inject constructor(
     init {
         // Start observing service status
         startStatusObservation()
+
+        // Also observe the BleDeviceMonitor directly for faster updates
+        observeDeviceMonitor()
+    }
+
+    private fun observeDeviceMonitor() {
+        // Observe RSSI from monitor directly
+        viewModelScope.launch {
+            bleDeviceMonitor.currentRssi.collect { rssi ->
+                _currentRssi.value = rssi
+            }
+        }
+
+        // Observe monitoring status from monitor directly
+        viewModelScope.launch {
+            bleDeviceMonitor.monitoringStatus.collect { status ->
+                _monitoringStatus.value = status
+            }
+        }
     }
 
     private fun startStatusObservation() {
         // Observe service instance changes and collect status flows
         statusUpdateJob = viewModelScope.launch {
-            // Check for service instance periodically, but collect from flows when available
             var lastService: MonkZoneAccessibilityService? = null
             var unlockJob: Job? = null
             var remainingJob: Job? = null
-            var rssiJob: Job? = null
             var blockedJob: Job? = null
 
             while (true) {
@@ -96,7 +119,6 @@ class HomeViewModel @Inject constructor(
                     // Service instance changed, update observers
                     unlockJob?.cancel()
                     remainingJob?.cancel()
-                    rssiJob?.cancel()
                     blockedJob?.cancel()
 
                     if (currentService != null) {
@@ -111,11 +133,6 @@ class HomeViewModel @Inject constructor(
                                 _unlockRemainingSeconds.value = value
                             }
                         }
-                        rssiJob = launch {
-                            currentService.currentRssi.collect { value ->
-                                _currentRssi.value = value
-                            }
-                        }
                         blockedJob = launch {
                             currentService.isBlocked.collect { value ->
                                 _isBlocked.value = value
@@ -124,7 +141,6 @@ class HomeViewModel @Inject constructor(
                     } else {
                         _isTemporarilyUnlocked.value = false
                         _unlockRemainingSeconds.value = 0
-                        _currentRssi.value = null
                         _isBlocked.value = false
                     }
                     lastService = currentService
@@ -223,6 +239,8 @@ class HomeViewModel @Inject constructor(
 
     fun selectDevice(device: ScannedDevice) {
         viewModelScope.launch {
+            Timber.d("Selecting device: ${device.macAddress}")
+
             // Preserve existing customName if device already exists
             val existingDevice = deviceRepository.getDeviceByMac(device.macAddress)
 
@@ -255,6 +273,7 @@ class HomeViewModel @Inject constructor(
 
     fun deleteDevice(device: BleDevice) {
         viewModelScope.launch {
+            Timber.d("Deleting device: ${device.macAddress}, was selected: ${device.isSelected}")
             deviceRepository.deleteDevice(device.macAddress)
             Timber.d("Device deleted: ${device.macAddress}")
         }

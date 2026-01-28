@@ -18,7 +18,7 @@ import android.view.accessibility.AccessibilityEvent
 import androidx.core.app.NotificationCompat
 import com.tachibanayu24.monkzone.MainActivity
 import com.tachibanayu24.monkzone.R
-import com.tachibanayu24.monkzone.ble.BleScanner
+import com.tachibanayu24.monkzone.ble.BleDeviceMonitor
 import com.tachibanayu24.monkzone.ble.RssiThresholdManager
 import com.tachibanayu24.monkzone.ble.ScannedDevice
 import com.tachibanayu24.monkzone.data.repository.DeviceRepository
@@ -43,7 +43,7 @@ import javax.inject.Inject
 class MonkZoneAccessibilityService : AccessibilityService() {
 
     @Inject
-    lateinit var bleScanner: BleScanner
+    lateinit var bleDeviceMonitor: BleDeviceMonitor
 
     @Inject
     lateinit var deviceRepository: DeviceRepository
@@ -52,15 +52,13 @@ class MonkZoneAccessibilityService : AccessibilityService() {
     lateinit var settingsRepository: SettingsRepository
 
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private var scanJob: Job? = null
+    private var deviceUpdateJob: Job? = null
+    private var monitoringStatusJob: Job? = null
     private var tempUnlockJob: Job? = null
-    private var scanRetryCount: Int = 0
 
     companion object {
         private const val CHANNEL_ID = "monk_zone_service"
         private const val NOTIFICATION_ID = 1
-        private const val MAX_SCAN_RETRIES = 5
-        private const val SCAN_RETRY_DELAY_MS = 5000L
 
         var instance: MonkZoneAccessibilityService? = null
             private set
@@ -86,6 +84,11 @@ class MonkZoneAccessibilityService : AccessibilityService() {
 
     private val _unlockRemainingSeconds = MutableStateFlow(0L)
     val unlockRemainingSeconds = _unlockRemainingSeconds.asStateFlow()
+
+    private val _monitoringStatus = MutableStateFlow<BleDeviceMonitor.MonitoringStatus>(
+        BleDeviceMonitor.MonitoringStatus.IDLE
+    )
+    val monitoringStatus = _monitoringStatus.asStateFlow()
 
     override fun onCreate() {
         super.onCreate()
@@ -115,7 +118,7 @@ class MonkZoneAccessibilityService : AccessibilityService() {
         // Initialize settings and start monitoring
         serviceScope.launch {
             initializeSettings()
-            startDeviceMonitoring()
+            startObservingMonitor()
         }
 
         instance = this
@@ -133,8 +136,8 @@ class MonkZoneAccessibilityService : AccessibilityService() {
 
         // Observe threshold changes
         serviceScope.launch {
-            settingsRepository.rssiThreshold.collectLatest { threshold ->
-                rssiThresholdManager.updateThreshold(threshold)
+            settingsRepository.rssiThreshold.collectLatest { newThreshold ->
+                rssiThresholdManager.updateThreshold(newThreshold)
             }
         }
 
@@ -152,13 +155,23 @@ class MonkZoneAccessibilityService : AccessibilityService() {
         // Observe selected device changes
         serviceScope.launch {
             deviceRepository.getSelectedDevice().collectLatest { device ->
+                val previousMac = selectedDeviceMac
                 selectedDeviceMac = device?.macAddress
+
+                // Reset RSSI state when device changes
+                if (previousMac != device?.macAddress) {
+                    Timber.d("Device changed: $previousMac -> ${device?.macAddress}")
+                    rssiThresholdManager.reset()
+                    _currentRssi.value = null
+                }
+
                 if (device != null) {
-                    Timber.d("Selected device: ${device.macAddress}")
-                    restartScanning()
+                    Timber.d("Starting monitoring for device: ${device.macAddress}")
+                    bleDeviceMonitor.startMonitoring(device.macAddress)
                 } else {
-                    Timber.d("No device selected")
-                    stopScanning()
+                    Timber.d("No device selected, stopping monitoring")
+                    bleDeviceMonitor.stopMonitoring()
+
                     // Hide overlay and reset state when device is deselected
                     if (_isBlocked.value) {
                         _isBlocked.value = false
@@ -171,51 +184,33 @@ class MonkZoneAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun startDeviceMonitoring() {
-        Timber.d("Starting device monitoring")
-    }
-
-    private fun restartScanning() {
-        stopScanning()
-        startScanning()
-    }
-
-    private fun startScanning() {
-        val mac = selectedDeviceMac ?: run {
-            Timber.w("Cannot start scanning: no device selected")
-            return
+    private fun startObservingMonitor() {
+        // Observe RSSI updates from monitor
+        deviceUpdateJob?.cancel()
+        deviceUpdateJob = serviceScope.launch {
+            bleDeviceMonitor.deviceUpdates.collect { device ->
+                onDeviceScanned(device)
+            }
         }
 
-        scanJob = serviceScope.launch {
-            Timber.d("Starting BLE scan for: $mac (retry count: $scanRetryCount)")
-            try {
-                scanRetryCount = 0 // Reset on successful start
-                bleScanner.scanForSpecificDevice(mac).collect { device ->
-                    onDeviceScanned(device)
-                }
-            } catch (e: Exception) {
-                Timber.e(e, "BLE scan error")
-                scanRetryCount++
-                if (scanRetryCount < MAX_SCAN_RETRIES) {
-                    Timber.d("Retrying scan in ${SCAN_RETRY_DELAY_MS}ms (attempt $scanRetryCount/$MAX_SCAN_RETRIES)")
-                    delay(SCAN_RETRY_DELAY_MS)
-                    startScanning()
-                } else {
-                    Timber.e("Max scan retries reached, stopping scan attempts")
-                }
+        // Also observe direct RSSI updates for faster UI response
+        serviceScope.launch {
+            bleDeviceMonitor.currentRssi.collect { rssi ->
+                _currentRssi.value = rssi
+            }
+        }
+
+        // Observe monitoring status
+        monitoringStatusJob?.cancel()
+        monitoringStatusJob = serviceScope.launch {
+            bleDeviceMonitor.monitoringStatus.collect { status ->
+                _monitoringStatus.value = status
+                Timber.d("Monitoring status changed: $status")
             }
         }
     }
 
-    private fun stopScanning() {
-        scanJob?.cancel()
-        scanJob = null
-    }
-
     private fun onDeviceScanned(device: ScannedDevice) {
-        Timber.d("onDeviceScanned: ${device.macAddress}, RSSI: ${device.rssi}, current threshold: ${rssiThresholdManager.isCurrentlyInZone()}")
-        _currentRssi.value = device.rssi
-
         // Update RSSI in database
         serviceScope.launch {
             deviceRepository.updateRssi(device.macAddress, device.rssi)
@@ -226,12 +221,14 @@ class MonkZoneAccessibilityService : AccessibilityService() {
 
         if (shouldBlock && !isTemporarilyUnlocked) {
             if (!_isBlocked.value) {
+                Timber.d("Showing overlay - RSSI: ${device.rssi}")
                 _isBlocked.value = true
                 overlayManager.showOverlay()
                 updateNotification(true)
             }
         } else {
             if (_isBlocked.value) {
+                Timber.d("Hiding overlay - RSSI: ${device.rssi}")
                 _isBlocked.value = false
                 overlayManager.hideOverlay()
                 updateNotification(false)
@@ -347,7 +344,16 @@ class MonkZoneAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         Timber.d("MonkZoneAccessibilityService destroyed")
+
+        // Stop monitoring
+        bleDeviceMonitor.stopMonitoring()
+
+        // Cancel all jobs
+        deviceUpdateJob?.cancel()
+        monitoringStatusJob?.cancel()
+        tempUnlockJob?.cancel()
         serviceScope.cancel()
+
         overlayManager.destroy()
         instance = null
     }
