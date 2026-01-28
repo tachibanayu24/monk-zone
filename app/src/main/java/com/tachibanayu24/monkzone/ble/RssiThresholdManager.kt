@@ -8,7 +8,7 @@ class RssiThresholdManager(
 ) {
     private var isInZone = false
     private val rssiHistory = mutableListOf<Int>()
-    private val maxHistorySize = 5
+    private val maxHistorySize = 3  // Smaller for faster exit detection
 
     fun updateThreshold(newThreshold: Int) {
         threshold = newThreshold

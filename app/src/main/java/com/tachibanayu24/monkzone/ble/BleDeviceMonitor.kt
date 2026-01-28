@@ -53,6 +53,7 @@ class BleDeviceMonitor @Inject constructor(
     private var isMonitoring = false
     private var currentCallback: ScanCallback? = null
     private var lastUpdateTimestamp = 0L
+    private var currentScanMode = ScanSettings.SCAN_MODE_LOW_LATENCY
 
     // State flows for observers
     private val _currentRssi = MutableStateFlow<Int?>(null)
@@ -74,6 +75,22 @@ class BleDeviceMonitor @Inject constructor(
 
     val isBluetoothEnabled: Boolean
         get() = bluetoothAdapter?.isEnabled == true
+
+    /**
+     * Update the scan mode. Restarts scan if currently monitoring.
+     */
+    fun setScanMode(mode: Int) {
+        if (currentScanMode == mode) return
+
+        Timber.d("Scan mode changed: $currentScanMode -> $mode")
+        currentScanMode = mode
+
+        // Restart scan with new mode if currently monitoring
+        if (isMonitoring && currentCallback != null) {
+            stopScan()
+            startScan()
+        }
+    }
 
     /**
      * Start monitoring a specific device by MAC address.
@@ -178,9 +195,9 @@ class BleDeviceMonitor @Inject constructor(
         }
         currentCallback = callback
 
-        // Use BALANCED mode to reduce battery usage while maintaining updates
+        // Use configurable scan mode
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
+            .setScanMode(currentScanMode)
             .setReportDelay(0)
             .build()
 

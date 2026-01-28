@@ -52,7 +52,7 @@ Monk ZoneはBLEビーコンを利用して特定の場所でスマホ使用を�
 ### BLE監視 (BleDeviceMonitor)
 
 - **継続的スキャン**: 単一の継続スキャンを維持（インターバルスキャンは非推奨）
-- **スキャンモード**: `SCAN_MODE_BALANCED`で電力とレスポンスのバランスを取る
+- **スキャンモード**: `SCAN_MODE_LOW_LATENCY`で即座にRSSI更新（電池消費は増加）
 - **フィルタリング**: `ScanFilter`は使わずコールバック内でMACアドレスフィルタ（デバイス互換性のため）
 - **自動復旧**: スキャン失敗時は5秒後にリトライ、30秒のハートビートタイムアウトで再起動
 - **ステータス**: IDLE → STARTING → ACTIVE → RECOVERING → ERROR
@@ -132,7 +132,7 @@ app/src/main/
 
 - **ログ削減**: 状態変化時のみログ出力（連続的なRSSI更新はログしない）
 - **Flow最適化**: `distinctUntilChangedBy`でMACアドレス変更時のみ処理
-- **スキャンモード**: `SCAN_MODE_BALANCED`で電力消費を抑制
+- **スキャンモード**: `SCAN_MODE_LOW_LATENCY`で即座反応（電池消費とトレードオフ）
 - **通知**: 常駐通知なし、ブロック時のみ表示
 
 ## 注意点

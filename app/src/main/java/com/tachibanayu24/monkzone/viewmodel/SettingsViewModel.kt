@@ -34,6 +34,13 @@ class SettingsViewModel @Inject constructor(
             SettingsRepository.DEFAULT_ESCAPE_PHRASE
         )
 
+    val scanMode = settingsRepository.scanMode
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            SettingsRepository.DEFAULT_SCAN_MODE
+        )
+
     fun setRssiThreshold(value: Int) {
         viewModelScope.launch {
             settingsRepository.setRssiThreshold(value)
@@ -55,6 +62,12 @@ class SettingsViewModel @Inject constructor(
     fun setEscapePhrase(phrase: String) {
         viewModelScope.launch {
             settingsRepository.setEscapePhrase(phrase)
+        }
+    }
+
+    fun setScanMode(mode: Int) {
+        viewModelScope.launch {
+            settingsRepository.setScanMode(mode)
         }
     }
 }

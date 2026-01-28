@@ -64,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.tachibanayu24.monkzone.data.repository.SettingsRepository
 import com.tachibanayu24.monkzone.viewmodel.SettingsViewModel
 import kotlin.math.roundToInt
 
@@ -78,6 +79,7 @@ fun SettingsScreen(
     val tempUnlockMinutes by viewModel.tempUnlockMinutes.collectAsState()
     val overlayMessage by viewModel.overlayMessage.collectAsState()
     val escapePhrase by viewModel.escapePhrase.collectAsState()
+    val scanMode by viewModel.scanMode.collectAsState()
 
     // Check permissions
     var permissionStates by remember { mutableStateOf(checkAllPermissions(context)) }
@@ -390,6 +392,50 @@ fun SettingsScreen(
                 }
             }
 
+            // Scan Mode Setting
+            Card(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Text(
+                        text = "スキャンモード",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = "BLEスキャンの頻度を設定します。高速ほど反応が良くなりますが、バッテリー消費が増加します。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    ScanModeOption(
+                        label = "省電力",
+                        description = "バッテリー消費を最小限に抑えます",
+                        isSelected = scanMode == SettingsRepository.SCAN_MODE_LOW_POWER,
+                        onClick = { viewModel.setScanMode(SettingsRepository.SCAN_MODE_LOW_POWER) }
+                    )
+                    ScanModeOption(
+                        label = "バランス",
+                        description = "反応速度とバッテリーのバランスを取ります",
+                        isSelected = scanMode == SettingsRepository.SCAN_MODE_BALANCED,
+                        onClick = { viewModel.setScanMode(SettingsRepository.SCAN_MODE_BALANCED) }
+                    )
+                    ScanModeOption(
+                        label = "高速",
+                        description = "最速の反応速度（デフォルト）",
+                        isSelected = scanMode == SettingsRepository.SCAN_MODE_LOW_LATENCY,
+                        onClick = { viewModel.setScanMode(SettingsRepository.SCAN_MODE_LOW_LATENCY) }
+                    )
+                }
+            }
+
             // Voice Escape Info
             Card(
                 modifier = Modifier.fillMaxWidth()
@@ -561,6 +607,50 @@ private fun PermissionItem(
             color = if (isGranted) MaterialTheme.colorScheme.onSurface
             else MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun ScanModeOption(
+    label: String,
+    description: String,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
+                else MaterialTheme.colorScheme.surface
+            )
+            .clickable { onClick() }
+            .padding(vertical = 12.dp, horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = if (isSelected) Icons.Default.Check else Icons.Default.Close,
+            contentDescription = null,
+            tint = if (isSelected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                color = if (isSelected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

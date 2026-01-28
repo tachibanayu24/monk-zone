@@ -140,6 +140,13 @@ class MonkZoneAccessibilityService : AccessibilityService() {
             }
         }
 
+        // Observe scan mode changes
+        serviceScope.launch {
+            settingsRepository.scanMode.collectLatest { mode ->
+                bleDeviceMonitor.setScanMode(mode)
+            }
+        }
+
         // Observe overlay settings changes (combine both to avoid partial updates)
         serviceScope.launch {
             combine(

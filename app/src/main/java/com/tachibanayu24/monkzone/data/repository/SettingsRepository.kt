@@ -26,6 +26,7 @@ class SettingsRepository @Inject constructor(
         val SERVICE_ENABLED = booleanPreferencesKey("service_enabled")
         val OVERLAY_MESSAGE = stringPreferencesKey("overlay_message")
         val ESCAPE_PHRASE = stringPreferencesKey("escape_phrase")
+        val SCAN_MODE = intPreferencesKey("scan_mode")
     }
 
     val rssiThreshold: Flow<Int> = context.dataStore.data.map { preferences ->
@@ -46,6 +47,10 @@ class SettingsRepository @Inject constructor(
 
     val escapePhrase: Flow<String> = context.dataStore.data.map { preferences ->
         preferences[PreferencesKeys.ESCAPE_PHRASE] ?: DEFAULT_ESCAPE_PHRASE
+    }
+
+    val scanMode: Flow<Int> = context.dataStore.data.map { preferences ->
+        preferences[PreferencesKeys.SCAN_MODE] ?: DEFAULT_SCAN_MODE
     }
 
     suspend fun setRssiThreshold(value: Int) {
@@ -78,10 +83,22 @@ class SettingsRepository @Inject constructor(
         }
     }
 
+    suspend fun setScanMode(mode: Int) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.SCAN_MODE] = mode
+        }
+    }
+
     companion object {
         const val DEFAULT_RSSI_THRESHOLD = -70 // dBm
         const val DEFAULT_TEMP_UNLOCK_MINUTES = 5
         const val DEFAULT_OVERLAY_MESSAGE = "修行の時間です。スマホを置いて、今この瞬間に集中しましょう"
         const val DEFAULT_ESCAPE_PHRASE = "ごめんなさい"
+        const val DEFAULT_SCAN_MODE = 2 // SCAN_MODE_LOW_LATENCY
+
+        // Scan mode constants (same as ScanSettings)
+        const val SCAN_MODE_LOW_POWER = 0
+        const val SCAN_MODE_BALANCED = 1
+        const val SCAN_MODE_LOW_LATENCY = 2
     }
 }
