@@ -22,7 +22,9 @@ object DatabaseModule {
             context,
             AppDatabase::class.java,
             "monk_zone_db"
-        ).build()
+        )
+            .fallbackToDestructiveMigration() // Allow schema changes during development
+            .build()
     }
 
     @Provides

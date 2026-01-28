@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +24,8 @@ class SettingsRepository @Inject constructor(
         val RSSI_THRESHOLD = intPreferencesKey("rssi_threshold")
         val TEMP_UNLOCK_MINUTES = intPreferencesKey("temp_unlock_minutes")
         val SERVICE_ENABLED = booleanPreferencesKey("service_enabled")
+        val OVERLAY_MESSAGE = stringPreferencesKey("overlay_message")
+        val ESCAPE_PHRASE = stringPreferencesKey("escape_phrase")
     }
 
     val rssiThreshold: Flow<Int> = context.dataStore.data.map { preferences ->
@@ -35,6 +38,14 @@ class SettingsRepository @Inject constructor(
 
     val serviceEnabled: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[PreferencesKeys.SERVICE_ENABLED] ?: false
+    }
+
+    val overlayMessage: Flow<String> = context.dataStore.data.map { preferences ->
+        preferences[PreferencesKeys.OVERLAY_MESSAGE] ?: DEFAULT_OVERLAY_MESSAGE
+    }
+
+    val escapePhrase: Flow<String> = context.dataStore.data.map { preferences ->
+        preferences[PreferencesKeys.ESCAPE_PHRASE] ?: DEFAULT_ESCAPE_PHRASE
     }
 
     suspend fun setRssiThreshold(value: Int) {
@@ -55,8 +66,22 @@ class SettingsRepository @Inject constructor(
         }
     }
 
+    suspend fun setOverlayMessage(message: String) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.OVERLAY_MESSAGE] = message
+        }
+    }
+
+    suspend fun setEscapePhrase(phrase: String) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.ESCAPE_PHRASE] = phrase
+        }
+    }
+
     companion object {
         const val DEFAULT_RSSI_THRESHOLD = -70 // dBm
         const val DEFAULT_TEMP_UNLOCK_MINUTES = 5
+        const val DEFAULT_OVERLAY_MESSAGE = "修行の時間です。スマホを置いて、今この瞬間に集中しましょう"
+        const val DEFAULT_ESCAPE_PHRASE = "ごめんなさい"
     }
 }

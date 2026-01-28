@@ -30,4 +30,12 @@ class DeviceRepository @Inject constructor(
     suspend fun getDeviceByMac(macAddress: String): BleDevice? {
         return bleDeviceDao.getDeviceByMac(macAddress)
     }
+
+    suspend fun deleteDevice(macAddress: String) {
+        bleDeviceDao.deleteDevice(macAddress)
+    }
+
+    suspend fun updateCustomName(macAddress: String, customName: String?) {
+        bleDeviceDao.updateCustomName(macAddress, customName)
+    }
 }

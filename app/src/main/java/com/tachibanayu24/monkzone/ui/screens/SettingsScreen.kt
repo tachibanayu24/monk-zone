@@ -17,14 +17,20 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,6 +46,20 @@ fun SettingsScreen(
 ) {
     val rssiThreshold by viewModel.rssiThreshold.collectAsState()
     val tempUnlockMinutes by viewModel.tempUnlockMinutes.collectAsState()
+    val overlayMessage by viewModel.overlayMessage.collectAsState()
+    val escapePhrase by viewModel.escapePhrase.collectAsState()
+
+    // Local state for text fields to avoid lag from DataStore writes on every keystroke
+    var localOverlayMessage by remember { mutableStateOf(overlayMessage) }
+    var localEscapePhrase by remember { mutableStateOf(escapePhrase) }
+
+    // Sync local state when DataStore value changes (initial load)
+    LaunchedEffect(overlayMessage) {
+        localOverlayMessage = overlayMessage
+    }
+    LaunchedEffect(escapePhrase) {
+        localEscapePhrase = escapePhrase
+    }
 
     Scaffold(
         topBar = {
@@ -61,6 +81,84 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Overlay Message Setting
+            Card(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Text(
+                        text = "ブロック時のメッセージ",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = "ブロック中に表示されるメッセージを設定します。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    OutlinedTextField(
+                        value = localOverlayMessage,
+                        onValueChange = { localOverlayMessage = it },
+                        label = { Text("メッセージ") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focusState ->
+                                if (!focusState.isFocused && localOverlayMessage != overlayMessage) {
+                                    viewModel.setOverlayMessage(localOverlayMessage)
+                                }
+                            },
+                        maxLines = 3
+                    )
+                }
+            }
+
+            // Escape Phrase Setting
+            Card(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Text(
+                        text = "脱出フレーズ",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = "この言葉を声に出して言うとブロックが一時的に解除されます。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    OutlinedTextField(
+                        value = localEscapePhrase,
+                        onValueChange = { localEscapePhrase = it },
+                        label = { Text("フレーズ") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focusState ->
+                                if (!focusState.isFocused && localEscapePhrase != escapePhrase) {
+                                    viewModel.setEscapePhrase(localEscapePhrase)
+                                }
+                            },
+                        singleLine = true
+                    )
+                }
+            }
+
             // RSSI Threshold Setting
             Card(
                 modifier = Modifier.fillMaxWidth()
@@ -156,7 +254,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "緊急離脱コマンド入力後、この時間ブロックを解除します。",
+                        text = "脱出フレーズを言った後、この時間ブロックを解除します。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -205,7 +303,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Escape Sequence Info
+            // Voice Escape Info
             Card(
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -213,7 +311,7 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp)
                 ) {
                     Text(
-                        text = "緊急離脱コマンド",
+                        text = "緊急脱出の使い方",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -221,24 +319,13 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "ブロック中に以下のボタンを順番に押すと一時的に解除されます。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                        text = """
+                            1. ブロック画面が表示されたら、マイクボタンを長押し
+                            2. 押したまま脱出フレーズを声に出して言う
+                            3. 指を離すと認識処理→一時的にブロック解除
 
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Text(
-                        text = "音量↑ → 音量↑ → 音量↓ → 音量↓ → 電源 → 電源",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(
-                        text = "※ 3秒以内に入力してください",
+                            ※ 静かな環境で、はっきりと発音してください
+                        """.trimIndent(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -262,12 +349,14 @@ fun SettingsScreen(
 
                     Text(
                         text = """
-                            1. ホーム画面でSwitchBotデバイスをスキャン
-                            2. 風呂場に設置したデバイスを選択
-                            3. RSSIしきい値を調整（風呂場に入った時にブロックされるように）
+                            1. ホーム画面でBLEデバイスをスキャン
+                            2. 集中したい場所に設置したデバイスを選択
+                            3. RSSIしきい値を調整（その場所に入った時にブロックされるように）
                             4. ユーザー補助サービスを有効化
 
                             デバイスに近づくと画面がブロックされ、スマホを操作できなくなります。
+
+                            例: 風呂場、書斎、瞑想スペースなど
                         """.trimIndent(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -19,6 +19,12 @@
     <!-- Notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
+    <!-- Microphone for voice escape -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+
+    <!-- Vibration for feedback -->
+    <uses-permission android:name="android.permission.VIBRATE"/>
+
     <!-- Boot receiver -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 

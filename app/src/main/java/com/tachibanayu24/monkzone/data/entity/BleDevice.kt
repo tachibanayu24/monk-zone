@@ -8,7 +8,11 @@ data class BleDevice(
     @PrimaryKey
     val macAddress: String,
     val name: String?,
+    val customName: String? = null,
     val isSelected: Boolean = false,
     val lastSeenRssi: Int? = null,
     val lastSeenTimestamp: Long? = null
-)
+) {
+    val displayName: String
+        get() = customName ?: name ?: "Unknown Device"
+}

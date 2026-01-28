@@ -4,6 +4,7 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,18 +26,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,9 +54,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -60,6 +66,7 @@ import com.tachibanayu24.monkzone.data.entity.BleDevice
 import com.tachibanayu24.monkzone.service.MonkZoneAccessibilityService
 import com.tachibanayu24.monkzone.ui.theme.BlockedRed
 import com.tachibanayu24.monkzone.ui.theme.SafeGreen
+import com.tachibanayu24.monkzone.util.RssiUtil
 import com.tachibanayu24.monkzone.viewmodel.HomeViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,10 +77,15 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val isScanning by viewModel.isScanning.collectAsState()
+    val scanProgress by viewModel.scanProgress.collectAsState()
     val scannedDevices by viewModel.scannedDevices.collectAsState()
     val selectedDevice by viewModel.selectedDevice.collectAsState()
     val savedDevices by viewModel.savedDevices.collectAsState()
     val rssiThreshold by viewModel.rssiThreshold.collectAsState()
+
+    // Unlock status
+    val isTemporarilyUnlocked by viewModel.isTemporarilyUnlocked.collectAsState()
+    val unlockRemainingSeconds by viewModel.unlockRemainingSeconds.collectAsState()
 
     var hasPermissions by remember { mutableStateOf(false) }
     var isAccessibilityEnabled by remember { mutableStateOf(false) }
@@ -109,7 +121,18 @@ fun HomeScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Monk Zone") },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_monk),
+                            contentDescription = "Monk",
+                            modifier = Modifier.size(32.dp),
+                            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Monk Zone")
+                    }
+                },
                 actions = {
                     IconButton(onClick = onNavigateToSettings) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
@@ -125,6 +148,15 @@ fun HomeScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Unlock Status Card (shown when temporarily unlocked)
+            if (isTemporarilyUnlocked) {
+                item {
+                    UnlockStatusCard(
+                        remainingSeconds = unlockRemainingSeconds
+                    )
+                }
+            }
+
             // Status Card
             item {
                 StatusCard(
@@ -143,9 +175,9 @@ fun HomeScreen(
             item {
                 ScanSection(
                     isScanning = isScanning,
+                    scanProgress = scanProgress,
                     isBluetoothEnabled = viewModel.isBluetoothEnabled,
-                    onStartScan = { viewModel.startScan() },
-                    onStopScan = { viewModel.stopScan() }
+                    onStartScan = { viewModel.startScan() }
                 )
             }
 
@@ -159,7 +191,7 @@ fun HomeScreen(
                     )
                 }
 
-                items(scannedDevices.values.toList()) { device ->
+                items(scannedDevices.values.sortedByDescending { it.rssi }) { device ->
                     ScannedDeviceItem(
                         device = device,
                         isSelected = device.macAddress == selectedDevice?.macAddress,
@@ -181,10 +213,65 @@ fun HomeScreen(
                 items(savedDevices) { device ->
                     SavedDeviceItem(
                         device = device,
-                        onClick = { viewModel.selectSavedDevice(device) }
+                        onClick = { viewModel.selectSavedDevice(device) },
+                        onDelete = { viewModel.deleteDevice(device) },
+                        onRename = { newName -> viewModel.renameDevice(device, newName) }
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun UnlockStatusCard(
+    remainingSeconds: Long
+) {
+    val minutes = remainingSeconds / 60
+    val seconds = remainingSeconds % 60
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "一時解除中",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onTertiaryContainer
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = String.format("%d:%02d", minutes, seconds),
+                style = MaterialTheme.typography.displayMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onTertiaryContainer
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = "残り時間",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.7f)
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            LinearProgressIndicator(
+                progress = { (remainingSeconds.toFloat() / (remainingSeconds + 1)).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.tertiary,
+                trackColor = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.2f)
+            )
         }
     }
 }
@@ -266,7 +353,7 @@ private fun StatusCard(
             // Selected Device
             if (selectedDevice != null) {
                 Text(
-                    text = "監視デバイス: ${selectedDevice.name ?: selectedDevice.macAddress}",
+                    text = "監視デバイス: ${selectedDevice.displayName}",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
@@ -291,14 +378,19 @@ private fun StatusCard(
             ) {
                 Column {
                     Text(
-                        text = "現在のRSSI",
+                        text = "現在の距離",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = currentRssi?.let { "$it dBm" } ?: "---",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = currentRssi?.let { RssiUtil.getDistanceDescription(it) } ?: "---",
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = currentRssi?.let { "$it dBm" } ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -308,9 +400,14 @@ private fun StatusCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "$rssiThreshold dBm",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = RssiUtil.getDistanceDescription(rssiThreshold),
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "$rssiThreshold dBm",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -321,9 +418,9 @@ private fun StatusCard(
 @Composable
 private fun ScanSection(
     isScanning: Boolean,
+    scanProgress: Float,
     isBluetoothEnabled: Boolean,
-    onStartScan: () -> Unit,
-    onStopScan: () -> Unit
+    onStartScan: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth()
@@ -351,21 +448,30 @@ private fun ScanSection(
                 }
 
                 if (isScanning) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp),
-                        strokeWidth = 2.dp
+                    Text(
+                        text = "${(scanProgress * 100).toInt()}%",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
+            }
+
+            if (isScanning) {
+                Spacer(modifier = Modifier.height(12.dp))
+                LinearProgressIndicator(
+                    progress = { scanProgress },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
             Button(
-                onClick = { if (isScanning) onStopScan() else onStartScan() },
-                enabled = isBluetoothEnabled,
+                onClick = onStartScan,
+                enabled = isBluetoothEnabled && !isScanning,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(if (isScanning) "スキャン停止" else "スキャン開始")
+                Text(if (isScanning) "スキャン中..." else "スキャン開始")
             }
 
             if (!isBluetoothEnabled) {
@@ -430,9 +536,14 @@ private fun ScannedDeviceItem(
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "${device.rssi} dBm",
-                    style = MaterialTheme.typography.titleMedium,
+                    text = RssiUtil.getDistanceDescription(device.rssi),
+                    style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${device.rssi} dBm",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (isSelected) {
                     Icon(
@@ -449,8 +560,83 @@ private fun ScannedDeviceItem(
 @Composable
 private fun SavedDeviceItem(
     device: BleDevice,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+    onRename: (String) -> Unit
 ) {
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var editedName by remember(device) { mutableStateOf(device.customName ?: "") }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("デバイスを削除") },
+            text = { Text("「${device.displayName}」を削除しますか？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDelete()
+                        showDeleteDialog = false
+                    }
+                ) {
+                    Text("削除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text("キャンセル")
+                }
+            }
+        )
+    }
+
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("デバイス名を変更") },
+            text = {
+                Column {
+                    Text(
+                        text = "MAC: ${device.macAddress}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = editedName,
+                        onValueChange = { editedName = it },
+                        label = { Text("カスタム名") },
+                        placeholder = { Text(device.name ?: "名前を入力") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "空欄にすると元の名前に戻ります",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onRename(editedName)
+                        showRenameDialog = false
+                    }
+                ) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text("キャンセル")
+                }
+            }
+        )
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -469,10 +655,17 @@ private fun SavedDeviceItem(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = device.name ?: "Unknown Device",
+                    text = device.displayName,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium
                 )
+                if (device.customName != null && device.name != null) {
+                    Text(
+                        text = "元の名前: ${device.name}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Text(
                     text = device.macAddress,
                     style = MaterialTheme.typography.bodySmall,
@@ -480,12 +673,30 @@ private fun SavedDeviceItem(
                 )
             }
 
-            if (device.isSelected) {
-                Icon(
-                    Icons.Default.Check,
-                    contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.primary
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (device.isSelected) {
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                IconButton(onClick = { showRenameDialog = true }) {
+                    Icon(
+                        Icons.Default.Edit,
+                        contentDescription = "Rename",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                IconButton(onClick = { showDeleteDialog = true }) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Delete",
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
     }

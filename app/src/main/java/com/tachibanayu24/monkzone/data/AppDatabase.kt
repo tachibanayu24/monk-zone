@@ -7,7 +7,7 @@ import com.tachibanayu24.monkzone.data.entity.BleDevice
 
 @Database(
     entities = [BleDevice::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

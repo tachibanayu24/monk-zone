@@ -2,20 +2,38 @@ package com.tachibanayu24.monkzone.service
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import com.tachibanayu24.monkzone.R
 import timber.log.Timber
 
 class BlockOverlayManager(
-    private val service: AccessibilityService
+    private val service: AccessibilityService,
+    private val onEscapeTriggered: () -> Unit
 ) {
     private var overlayView: View? = null
     private val windowManager: WindowManager =
         service.getSystemService(AccessibilityService.WINDOW_SERVICE) as WindowManager
+
+    private var speechRecognitionManager: SpeechRecognitionManager? = null
+    private var currentEscapePhrase: String = "ごめんなさい"
+    private var currentMessage: String = "修行の時間です"
+    private var failureCount: Int = 0
+
+    companion object {
+        private const val MAX_FAILURES_BEFORE_FALLBACK = 3
+        private const val LONG_PRESS_DURATION_MS = 3000L
+    }
 
     private val layoutParams = WindowManager.LayoutParams().apply {
         type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
@@ -27,6 +45,18 @@ class BlockOverlayManager(
         width = WindowManager.LayoutParams.MATCH_PARENT
         height = WindowManager.LayoutParams.MATCH_PARENT
         gravity = Gravity.CENTER
+    }
+
+    fun updateSettings(message: String, escapePhrase: String) {
+        currentMessage = message
+        currentEscapePhrase = escapePhrase
+
+        // Update UI if overlay is shown
+        overlayView?.let { view ->
+            view.findViewById<TextView>(R.id.overlay_message)?.text = message
+            view.findViewById<TextView>(R.id.escape_hint)?.text =
+                "長押ししながら「$escapePhrase」と言う"
+        }
     }
 
     fun showOverlay() {
@@ -43,7 +73,23 @@ class BlockOverlayManager(
                 setImageResource(R.drawable.hokori_overlay)
             }
 
-            // Consume all touch events to block interaction
+            // Set message
+            overlayView?.findViewById<TextView>(R.id.overlay_message)?.text = currentMessage
+
+            // Set escape hint
+            overlayView?.findViewById<TextView>(R.id.escape_hint)?.text =
+                "長押ししながら「$currentEscapePhrase」と言う"
+
+            // Reset failure count
+            failureCount = 0
+
+            // Setup mic button for voice recognition
+            setupMicButton()
+
+            // Setup emergency escape button (hidden initially)
+            setupEmergencyEscapeButton()
+
+            // Consume all touch events to block interaction (except for buttons)
             overlayView?.setOnTouchListener { _, _ -> true }
 
             windowManager.addView(overlayView, layoutParams)
@@ -53,9 +99,124 @@ class BlockOverlayManager(
         }
     }
 
+    private fun setupMicButton() {
+        val micButton = overlayView?.findViewById<ImageButton>(R.id.mic_button) ?: return
+        val listeningIndicator = overlayView?.findViewById<TextView>(R.id.listening_indicator)
+        val escapeHint = overlayView?.findViewById<TextView>(R.id.escape_hint)
+
+        // Initialize speech recognition
+        speechRecognitionManager = SpeechRecognitionManager(
+            context = service,
+            onResult = { recognizedText ->
+                Timber.d("Recognized: $recognizedText, target: $currentEscapePhrase")
+                if (SpeechRecognitionManager.checkPhraseMatch(recognizedText, currentEscapePhrase)) {
+                    Timber.d("Escape phrase matched!")
+                    failureCount = 0
+                    onEscapeTriggered()
+                } else {
+                    // Show feedback that phrase didn't match
+                    failureCount++
+                    Timber.d("Phrase not matched, failure count: $failureCount")
+                    handleFailure(escapeHint, "「$recognizedText」と聞こえました")
+                }
+            },
+            onListeningStateChanged = { isListening ->
+                if (isListening) {
+                    listeningIndicator?.visibility = View.VISIBLE
+                    escapeHint?.visibility = View.GONE
+                    micButton.setBackgroundResource(R.drawable.mic_button_listening)
+                } else {
+                    listeningIndicator?.visibility = View.GONE
+                    escapeHint?.visibility = View.VISIBLE
+                    micButton.setBackgroundResource(R.drawable.mic_button_background)
+                }
+            },
+            onError = { errorMessage ->
+                Timber.e("Speech error: $errorMessage")
+                failureCount++
+                val userMessage = when {
+                    errorMessage.contains("No speech") -> "音声が聞き取れませんでした"
+                    errorMessage.contains("timeout") -> "タイムアウトしました"
+                    errorMessage.contains("permission") -> "マイク権限がありません"
+                    errorMessage.contains("Network") -> "ネットワークエラー"
+                    errorMessage.contains("busy") -> "認識サービスがビジー"
+                    else -> "エラー: $errorMessage"
+                }
+                handleFailure(escapeHint, userMessage)
+            }
+        )
+
+        if (!speechRecognitionManager!!.initialize()) {
+            Timber.e("Failed to initialize speech recognition")
+            escapeHint?.text = "音声認識が利用できません"
+            // Show emergency escape immediately if speech recognition fails
+            showEmergencyEscapeSection()
+        }
+
+        // Long press to listen - release to stop
+        micButton.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    speechRecognitionManager?.startListening()
+                    true
+                }
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL -> {
+                    speechRecognitionManager?.stopListening()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun setupEmergencyEscapeButton() {
+        val emergencyButton = overlayView?.findViewById<Button>(R.id.emergency_escape_button) ?: return
+        val handler = Handler(Looper.getMainLooper())
+        var longPressRunnable: Runnable? = null
+
+        emergencyButton.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    emergencyButton.text = "押し続けて..."
+                    longPressRunnable = Runnable {
+                        Timber.d("Emergency long press escape triggered!")
+                        onEscapeTriggered()
+                    }
+                    handler.postDelayed(longPressRunnable!!, LONG_PRESS_DURATION_MS)
+                    true
+                }
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL -> {
+                    emergencyButton.text = "3秒長押しで解除"
+                    longPressRunnable?.let { handler.removeCallbacks(it) }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun handleFailure(escapeHint: TextView?, message: String) {
+        if (failureCount >= MAX_FAILURES_BEFORE_FALLBACK) {
+            escapeHint?.text = "$message\n\n下の緊急ボタンを使用してください"
+            showEmergencyEscapeSection()
+            Timber.d("Emergency escape shown after $failureCount failures")
+        } else {
+            val remaining = MAX_FAILURES_BEFORE_FALLBACK - failureCount
+            escapeHint?.text = "$message\n長押ししながら「$currentEscapePhrase」と言ってください\n(あと${remaining}回で緊急解除が有効)"
+        }
+    }
+
+    private fun showEmergencyEscapeSection() {
+        overlayView?.findViewById<LinearLayout>(R.id.emergency_escape_section)?.visibility = View.VISIBLE
+    }
+
     fun hideOverlay() {
         overlayView?.let { view ->
             try {
+                speechRecognitionManager?.destroy()
+                speechRecognitionManager = null
                 windowManager.removeView(view)
                 overlayView = null
                 Timber.d("Block overlay hidden")
@@ -68,6 +229,8 @@ class BlockOverlayManager(
     fun isOverlayShown(): Boolean = overlayView != null
 
     fun destroy() {
+        speechRecognitionManager?.destroy()
+        speechRecognitionManager = null
         hideOverlay()
     }
 }

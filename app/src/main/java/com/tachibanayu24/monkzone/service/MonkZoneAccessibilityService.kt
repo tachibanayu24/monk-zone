@@ -6,9 +6,14 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.KeyEvent
+import android.widget.Toast
 import android.view.accessibility.AccessibilityEvent
 import androidx.core.app.NotificationCompat
 import com.tachibanayu24.monkzone.MainActivity
@@ -62,6 +67,12 @@ class MonkZoneAccessibilityService : AccessibilityService() {
     private val _isBlocked = MutableStateFlow(false)
     val isBlocked = _isBlocked.asStateFlow()
 
+    private val _isTemporarilyUnlockedFlow = MutableStateFlow(false)
+    val isTemporarilyUnlockedFlow = _isTemporarilyUnlockedFlow.asStateFlow()
+
+    private val _unlockRemainingSeconds = MutableStateFlow(0L)
+    val unlockRemainingSeconds = _unlockRemainingSeconds.asStateFlow()
+
     override fun onCreate() {
         super.onCreate()
         Timber.d("MonkZoneAccessibilityService created")
@@ -76,13 +87,16 @@ class MonkZoneAccessibilityService : AccessibilityService() {
             flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
         }
 
-        overlayManager = BlockOverlayManager(this)
+        overlayManager = BlockOverlayManager(
+            service = this,
+            onEscapeTriggered = { onEscapeSequenceDetected() }
+        )
         escapeDetector = EscapeSequenceDetector(
             onEscapeTriggered = { onEscapeSequenceDetected() }
         )
 
         createNotificationChannel()
-        startForegroundNotification()
+        showStatusNotification()
 
         // Initialize settings and start monitoring
         serviceScope.launch {
@@ -98,10 +112,31 @@ class MonkZoneAccessibilityService : AccessibilityService() {
         val threshold = settingsRepository.rssiThreshold.first()
         rssiThresholdManager.updateThreshold(threshold)
 
+        // Load overlay settings
+        val message = settingsRepository.overlayMessage.first()
+        val escapePhrase = settingsRepository.escapePhrase.first()
+        overlayManager.updateSettings(message, escapePhrase)
+
         // Observe threshold changes
         serviceScope.launch {
             settingsRepository.rssiThreshold.collectLatest { threshold ->
                 rssiThresholdManager.updateThreshold(threshold)
+            }
+        }
+
+        // Observe overlay message changes
+        serviceScope.launch {
+            settingsRepository.overlayMessage.collectLatest { message ->
+                val phrase = settingsRepository.escapePhrase.first()
+                overlayManager.updateSettings(message, phrase)
+            }
+        }
+
+        // Observe escape phrase changes
+        serviceScope.launch {
+            settingsRepository.escapePhrase.collectLatest { phrase ->
+                val message = settingsRepository.overlayMessage.first()
+                overlayManager.updateSettings(message, phrase)
             }
         }
 
@@ -181,6 +216,7 @@ class MonkZoneAccessibilityService : AccessibilityService() {
     private fun onEscapeSequenceDetected() {
         Timber.d("Escape sequence detected - temporarily unlocking")
         isTemporarilyUnlocked = true
+        _isTemporarilyUnlockedFlow.value = true
         _isBlocked.value = false
         overlayManager.hideOverlay()
         updateNotification(false)
@@ -188,13 +224,63 @@ class MonkZoneAccessibilityService : AccessibilityService() {
         // Cancel any existing unlock timer
         tempUnlockJob?.cancel()
 
-        // Start new unlock timer
+        // Start new unlock timer and show feedback
         tempUnlockJob = serviceScope.launch {
             val unlockMinutes = settingsRepository.tempUnlockMinutes.first()
+            val totalSeconds = unlockMinutes * 60L
             Timber.d("Temporary unlock for $unlockMinutes minutes")
-            delay(unlockMinutes * 60 * 1000L)
+
+            // Show feedback
+            showUnlockFeedback(unlockMinutes)
+
+            // Countdown timer
+            for (remaining in totalSeconds downTo 0) {
+                _unlockRemainingSeconds.value = remaining
+                delay(1000L)
+            }
+
             isTemporarilyUnlocked = false
+            _isTemporarilyUnlockedFlow.value = false
+            _unlockRemainingSeconds.value = 0
             Timber.d("Temporary unlock expired")
+        }
+    }
+
+    private fun showUnlockFeedback(unlockMinutes: Int) {
+        // Vibration feedback
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vibratorManager = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vibratorManager.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                // Success pattern: short-pause-long
+                val pattern = longArrayOf(0, 100, 50, 200)
+                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(longArrayOf(0, 100, 50, 200), -1)
+            }
+        } catch (e: Exception) {
+            Timber.e(e, "Failed to vibrate")
+        }
+
+        // Toast message
+        val message = "一時解除しました（${unlockMinutes}分間）"
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+        // Open the app
+        try {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            Timber.e(e, "Failed to open app")
         }
     }
 
@@ -238,9 +324,10 @@ class MonkZoneAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun startForegroundNotification() {
+    private fun showStatusNotification() {
         val notification = buildNotification(false)
-        startForeground(NOTIFICATION_ID, notification)
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(NOTIFICATION_ID, notification)
     }
 
     private fun updateNotification(isBlocked: Boolean) {
@@ -267,7 +354,7 @@ class MonkZoneAccessibilityService : AccessibilityService() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.notification_title))
             .setContentText(text)
-            .setSmallIcon(R.drawable.hokori_overlay)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)

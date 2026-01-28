@@ -33,4 +33,10 @@ interface BleDeviceDao {
 
     @Query("UPDATE ble_devices SET lastSeenRssi = :rssi, lastSeenTimestamp = :timestamp WHERE macAddress = :macAddress")
     suspend fun updateRssi(macAddress: String, rssi: Int, timestamp: Long)
+
+    @Query("DELETE FROM ble_devices WHERE macAddress = :macAddress")
+    suspend fun deleteDevice(macAddress: String)
+
+    @Query("UPDATE ble_devices SET customName = :customName WHERE macAddress = :macAddress")
+    suspend fun updateCustomName(macAddress: String, customName: String?)
 }

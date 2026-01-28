@@ -16,6 +16,7 @@ import com.tachibanayu24.monkzone.data.repository.SettingsRepository
 import com.tachibanayu24.monkzone.service.MonkZoneAccessibilityService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,14 +34,29 @@ class HomeViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository
 ) : AndroidViewModel(application) {
 
+    companion object {
+        private const val SCAN_DURATION_MS = 3000L
+        private const val PROGRESS_UPDATE_INTERVAL_MS = 100L
+    }
+
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
+
+    private val _scanProgress = MutableStateFlow(0f)
+    val scanProgress: StateFlow<Float> = _scanProgress.asStateFlow()
 
     private val _scannedDevices = MutableStateFlow<Map<String, ScannedDevice>>(emptyMap())
     val scannedDevices: StateFlow<Map<String, ScannedDevice>> = _scannedDevices.asStateFlow()
 
     private val _currentRssi = MutableStateFlow<Int?>(null)
     val currentRssi: StateFlow<Int?> = _currentRssi.asStateFlow()
+
+    // Unlock status from service
+    private val _isTemporarilyUnlocked = MutableStateFlow(false)
+    val isTemporarilyUnlocked: StateFlow<Boolean> = _isTemporarilyUnlocked.asStateFlow()
+
+    private val _unlockRemainingSeconds = MutableStateFlow(0L)
+    val unlockRemainingSeconds: StateFlow<Long> = _unlockRemainingSeconds.asStateFlow()
 
     val selectedDevice = deviceRepository.getSelectedDevice()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -52,6 +68,28 @@ class HomeViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), -70)
 
     private var scanJob: Job? = null
+    private var progressJob: Job? = null
+    private var statusUpdateJob: Job? = null
+
+    init {
+        // Start observing service status
+        startStatusObservation()
+    }
+
+    private fun startStatusObservation() {
+        statusUpdateJob = viewModelScope.launch {
+            while (true) {
+                MonkZoneAccessibilityService.instance?.let { service ->
+                    _isTemporarilyUnlocked.value = service.isTemporarilyUnlockedFlow.value
+                    _unlockRemainingSeconds.value = service.unlockRemainingSeconds.value
+                } ?: run {
+                    _isTemporarilyUnlocked.value = false
+                    _unlockRemainingSeconds.value = 0
+                }
+                delay(1000)
+            }
+        }
+    }
 
     val isBluetoothEnabled: Boolean
         get() = bleScanner.isBluetoothEnabled
@@ -85,30 +123,57 @@ class HomeViewModel @Inject constructor(
         if (_isScanning.value) return
 
         _isScanning.value = true
+        _scanProgress.value = 0f
         _scannedDevices.value = emptyMap()
 
+        val startTime = System.currentTimeMillis()
+
+        // Progress update job
+        progressJob = viewModelScope.launch {
+            while (_isScanning.value) {
+                val elapsed = System.currentTimeMillis() - startTime
+                _scanProgress.value = (elapsed.toFloat() / SCAN_DURATION_MS).coerceIn(0f, 1f)
+                delay(PROGRESS_UPDATE_INTERVAL_MS)
+            }
+        }
+
+        // Scan job
         scanJob = viewModelScope.launch {
             try {
-                bleScanner.scanForDevices().collect { device ->
-                    // Show all BLE devices (filter out unnamed devices to reduce noise)
-                    if (device.name != null || device.isSwitchBot) {
-                        val currentMap = _scannedDevices.value.toMutableMap()
-                        currentMap[device.macAddress] = device
-                        _scannedDevices.value = currentMap
+                // Start collecting scan results
+                val collectJob = launch {
+                    bleScanner.scanForDevices().collect { device ->
+                        // Show all BLE devices (filter out unnamed devices to reduce noise)
+                        if (device.name != null || device.isSwitchBot) {
+                            val currentMap = _scannedDevices.value.toMutableMap()
+                            currentMap[device.macAddress] = device
+                            _scannedDevices.value = currentMap
+                        }
                     }
                 }
+
+                // Wait for scan duration
+                delay(SCAN_DURATION_MS)
+
+                // Stop scanning
+                collectJob.cancel()
             } catch (e: Exception) {
                 Timber.e(e, "Scan error")
             } finally {
+                _scanProgress.value = 1f
                 _isScanning.value = false
+                progressJob?.cancel()
             }
         }
     }
 
     fun stopScan() {
         scanJob?.cancel()
+        progressJob?.cancel()
         scanJob = null
+        progressJob = null
         _isScanning.value = false
+        _scanProgress.value = 0f
     }
 
     fun selectDevice(device: ScannedDevice) {
@@ -134,6 +199,21 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun deleteDevice(device: BleDevice) {
+        viewModelScope.launch {
+            deviceRepository.deleteDevice(device.macAddress)
+            Timber.d("Device deleted: ${device.macAddress}")
+        }
+    }
+
+    fun renameDevice(device: BleDevice, newName: String) {
+        viewModelScope.launch {
+            val customName = newName.trim().ifEmpty { null }
+            deviceRepository.updateCustomName(device.macAddress, customName)
+            Timber.d("Device renamed: ${device.macAddress} -> $customName")
+        }
+    }
+
     fun openAccessibilitySettings(context: Context) {
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -143,5 +223,6 @@ class HomeViewModel @Inject constructor(
     override fun onCleared() {
         super.onCleared()
         stopScan()
+        statusUpdateJob?.cancel()
     }
 }
