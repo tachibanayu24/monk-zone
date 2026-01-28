@@ -79,12 +79,11 @@ class BleDeviceMonitor @Inject constructor(
      * Start monitoring a specific device by MAC address.
      */
     fun startMonitoring(macAddress: String) {
-        Timber.d("startMonitoring: $macAddress")
-
         if (targetMacAddress == macAddress && isMonitoring && currentCallback != null) {
-            Timber.d("Already monitoring this device")
-            return
+            return // Already monitoring this device
         }
+
+        Timber.d("Starting BLE monitor for: $macAddress")
 
         // Stop any existing monitoring
         stopMonitoring()
@@ -106,8 +105,9 @@ class BleDeviceMonitor @Inject constructor(
      * Stop monitoring.
      */
     fun stopMonitoring() {
-        Timber.d("stopMonitoring")
+        if (!isMonitoring) return
 
+        Timber.d("Stopping BLE monitor")
         isMonitoring = false
         targetMacAddress = null
 
@@ -197,16 +197,15 @@ class BleDeviceMonitor @Inject constructor(
 
         try {
             scanner.startScan(null, settings, callback)
-            Timber.d("Continuous scan started")
 
             if (_monitoringStatus.value != MonitoringStatus.ACTIVE) {
                 _monitoringStatus.value = MonitoringStatus.STARTING
             }
         } catch (e: SecurityException) {
-            Timber.e(e, "Permission denied for BLE scan")
+            Timber.e(e, "BLE scan permission denied")
             _monitoringStatus.value = MonitoringStatus.ERROR
         } catch (e: Exception) {
-            Timber.e(e, "Failed to start scan")
+            Timber.e(e, "BLE scan failed")
             scheduleRestart()
         }
     }
@@ -219,9 +218,8 @@ class BleDeviceMonitor @Inject constructor(
         if (callback != null && scanner != null) {
             try {
                 scanner.stopScan(callback)
-                Timber.d("Scan stopped")
             } catch (e: Exception) {
-                Timber.e(e, "Error stopping scan")
+                // Ignore errors when stopping
             }
         }
         currentCallback = null
@@ -232,7 +230,6 @@ class BleDeviceMonitor @Inject constructor(
 
         handler.postDelayed({
             if (isMonitoring && currentCallback == null) {
-                Timber.d("Restarting scan after delay")
                 startScan()
             }
         }, RESTART_DELAY_MS)
@@ -246,7 +243,7 @@ class BleDeviceMonitor @Inject constructor(
                 val timeSinceUpdate = System.currentTimeMillis() - lastUpdateTimestamp
 
                 if (timeSinceUpdate > HEARTBEAT_TIMEOUT_MS && _monitoringStatus.value == MonitoringStatus.ACTIVE) {
-                    Timber.w("Heartbeat timeout - no update for ${timeSinceUpdate}ms")
+                    Timber.d("BLE heartbeat timeout, restarting scan")
                     _monitoringStatus.value = MonitoringStatus.RECOVERING
 
                     // Restart scan

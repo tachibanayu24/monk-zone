@@ -88,7 +88,6 @@ object SwitchBotParser {
                     if (deviceType != DEVICE_TYPE_METER &&
                         deviceType != DEVICE_TYPE_METER_PLUS &&
                         deviceType != DEVICE_TYPE_HUB2) {
-                        Timber.d("Skipping non-meter device type: 0x${String.format("%02X", deviceType)}")
                         return@forEach
                     }
 
@@ -116,7 +115,6 @@ object SwitchBotParser {
 
                     val battery = if (data.size >= 3) data[2].toInt() and 0x7F else null
 
-                    Timber.d("SwitchBot ServiceData: temp=$temperature, humidity=$humidity, battery=$battery, raw=${data.toHexString()}")
                     return SwitchBotSensorData(temperature, humidity, battery)
                 }
             }
@@ -131,7 +129,6 @@ object SwitchBotParser {
         scanRecord: ScanRecord
     ): SwitchBotSensorData? {
         try {
-            Timber.d("ManufacturerData raw: ${manufacturerData.toHexString()}")
 
             // Try multiple offsets as format varies by device
             val offsets = listOf(3, 8, 10)
@@ -155,7 +152,6 @@ object SwitchBotParser {
                     // Validate the result
                     if (isValidSensorData(SwitchBotSensorData(temperature, humidity, null))) {
                         val battery = parseBatteryFromServiceData(scanRecord)
-                        Timber.d("SwitchBot ManufacturerData (offset=$offset): temp=$temperature, humidity=$humidity")
                         return SwitchBotSensorData(temperature, humidity, battery)
                     }
                 }

@@ -37,15 +37,15 @@ class RssiThresholdManager(
             else -> isInZone  // Stay in current state (hysteresis zone)
         }
 
+        // Only log when zone state actually changes (reduces log spam)
         if (wasInZone != isInZone) {
-            Timber.d("Zone state changed: $wasInZone -> $isInZone (avgRSSI: $averageRssi, threshold: $threshold)")
+            Timber.d("Zone: ${if (isInZone) "ENTERED" else "EXITED"} (RSSI: $averageRssi, threshold: $threshold)")
         }
 
         return isInZone
     }
 
     fun reset() {
-        Timber.d("RssiThresholdManager reset: wasInZone=$isInZone, historySize=${rssiHistory.size}")
         isInZone = false
         rssiHistory.clear()
     }

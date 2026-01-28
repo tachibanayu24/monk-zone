@@ -27,10 +27,12 @@ Monk ZoneはBLEビーコンを利用して特定の場所でスマホ使用を�
 
 | コンポーネント | 役割 |
 |--------------|------|
-| `MonkZoneAccessibilityService` | BLE監視、オーバーレイ表示/非表示、キーイベント処理 |
+| `MonkZoneAccessibilityService` | BLE監視統括、オーバーレイ表示/非表示、キーイベント処理 |
+| `BleDeviceMonitor` | 継続的BLEスキャン、RSSI監視、自動復旧 |
 | `BlockOverlayManager` | オーバーレイUI管理、音声認識連携 |
 | `SpeechRecognitionManager` | 音声認識の初期化・実行 |
-| `BleScanner` | BLEデバイスのスキャン |
+| `RssiThresholdManager` | RSSI判定（ヒステリシス付き、平滑化） |
+| `BleScanner` | デバイス検索用スキャン（ホーム画面） |
 | `SwitchBotParser` | SwitchBotデバイスのBLEデータパース |
 
 ### 画面構成
@@ -45,12 +47,20 @@ Monk ZoneはBLEビーコンを利用して特定の場所でスマホ使用を�
 
 - `TYPE_ACCESSIBILITY_OVERLAY`を使用してシステムレベルのオーバーレイを表示
 - `startForeground()`は使用不可（システム管理のサービスのため）
-- 通常の`NotificationManager.notify()`で通知を表示
+- 通知はブロック時のみ表示（常駐通知なし）
 
-### BLEスキャン
+### BLE監視 (BleDeviceMonitor)
+
+- **継続的スキャン**: 単一の継続スキャンを維持（インターバルスキャンは非推奨）
+- **スキャンモード**: `SCAN_MODE_BALANCED`で電力とレスポンスのバランスを取る
+- **フィルタリング**: `ScanFilter`は使わずコールバック内でMACアドレスフィルタ（デバイス互換性のため）
+- **自動復旧**: スキャン失敗時は5秒後にリトライ、30秒のハートビートタイムアウトで再起動
+- **ステータス**: IDLE → STARTING → ACTIVE → RECOVERING → ERROR
+
+### SwitchBotパース
 
 - SwitchBotデバイスはManufacturerData（Company ID: 0x0969）とServiceData（UUID: 0xFD3D）で識別
-- デバイスタイプはServiceDataの1バイト目で判定（0x76=Hub2, 0x54=Meter, etc.）
+- デバイスタイプはServiceDataの1バイト目で判定（0x76=Hub2, 0x54=Meter, 0x77=Outdoor Meter, etc.）
 
 ### 音声認識
 
@@ -81,11 +91,13 @@ app/src/main/
 │   ├── MainActivity.kt
 │   ├── MonkZoneApplication.kt
 │   ├── ble/
-│   │   ├── BleScanner.kt           # BLEスキャン
+│   │   ├── BleDeviceMonitor.kt     # 継続的BLE監視（Singleton）
+│   │   ├── BleScanner.kt           # デバイス検索用スキャン
 │   │   ├── RssiThresholdManager.kt # RSSI判定（ヒステリシス付き）
+│   │   ├── ScannedDevice.kt        # スキャン結果データクラス
 │   │   └── SwitchBotParser.kt      # SwitchBotデータパース
 │   ├── data/
-│   │   ├── AppDatabase.kt
+│   │   ├── AppDatabase.kt          # Room DB (version 3)
 │   │   ├── dao/BleDeviceDao.kt
 │   │   ├── entity/BleDevice.kt
 │   │   └── repository/
@@ -117,8 +129,17 @@ app/src/main/
     └── xml/              # AccessibilityService設定
 ```
 
+## バックグラウンド最適化
+
+- **ログ削減**: 状態変化時のみログ出力（連続的なRSSI更新はログしない）
+- **Flow最適化**: `distinctUntilChangedBy`でMACアドレス変更時のみ処理
+- **スキャンモード**: `SCAN_MODE_BALANCED`で電力消費を抑制
+- **通知**: 常駐通知なし、ブロック時のみ表示
+
 ## 注意点
 
 - オーバーレイはXMLレイアウト（`overlay_block.xml`）を使用（AccessibilityService内でComposeが使えないため）
 - ユーザー補助サービスの権限は手動で有効化が必要（システム設定画面に誘導）
 - BLE信号強度は環境依存のため、しきい値調整が必要
+- Androidはアプリ単位でBLEスキャン頻度を制限（30秒に5回まで）→ 継続スキャンで回避
+- 設定画面の権限ステータスは`LifecycleEventObserver`で画面復帰時に更新

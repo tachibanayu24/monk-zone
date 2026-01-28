@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -113,7 +114,6 @@ class MonkZoneAccessibilityService : AccessibilityService() {
         )
 
         createNotificationChannel()
-        showStatusNotification()
 
         // Initialize settings and start monitoring
         serviceScope.launch {
@@ -152,35 +152,33 @@ class MonkZoneAccessibilityService : AccessibilityService() {
                 }
         }
 
-        // Observe selected device changes
+        // Observe selected device changes (only react to MAC address changes, not RSSI updates)
         serviceScope.launch {
-            deviceRepository.getSelectedDevice().collectLatest { device ->
-                val previousMac = selectedDeviceMac
-                selectedDeviceMac = device?.macAddress
+            deviceRepository.getSelectedDevice()
+                .distinctUntilChangedBy { it?.macAddress }
+                .collectLatest { device ->
+                    val previousMac = selectedDeviceMac
+                    selectedDeviceMac = device?.macAddress
 
-                // Reset RSSI state when device changes
-                if (previousMac != device?.macAddress) {
-                    Timber.d("Device changed: $previousMac -> ${device?.macAddress}")
-                    rssiThresholdManager.reset()
-                    _currentRssi.value = null
-                }
+                    // Only act if device actually changed
+                    if (previousMac != device?.macAddress) {
+                        rssiThresholdManager.reset()
+                        _currentRssi.value = null
 
-                if (device != null) {
-                    Timber.d("Starting monitoring for device: ${device.macAddress}")
-                    bleDeviceMonitor.startMonitoring(device.macAddress)
-                } else {
-                    Timber.d("No device selected, stopping monitoring")
-                    bleDeviceMonitor.stopMonitoring()
+                        if (device != null) {
+                            bleDeviceMonitor.startMonitoring(device.macAddress)
+                        } else {
+                            bleDeviceMonitor.stopMonitoring()
 
-                    // Hide overlay and reset state when device is deselected
-                    if (_isBlocked.value) {
-                        _isBlocked.value = false
-                        overlayManager.hideOverlay()
-                        updateNotification(false)
-                        Timber.d("Overlay hidden due to device deselection")
+                            // Hide overlay and reset state when device is deselected
+                            if (_isBlocked.value) {
+                                _isBlocked.value = false
+                                overlayManager.hideOverlay()
+                                cancelNotification()
+                            }
+                        }
                     }
                 }
-            }
         }
     }
 
@@ -221,28 +219,25 @@ class MonkZoneAccessibilityService : AccessibilityService() {
 
         if (shouldBlock && !isTemporarilyUnlocked) {
             if (!_isBlocked.value) {
-                Timber.d("Showing overlay - RSSI: ${device.rssi}")
                 _isBlocked.value = true
                 overlayManager.showOverlay()
-                updateNotification(true)
+                showBlockedNotification()
             }
         } else {
             if (_isBlocked.value) {
-                Timber.d("Hiding overlay - RSSI: ${device.rssi}")
                 _isBlocked.value = false
                 overlayManager.hideOverlay()
-                updateNotification(false)
+                cancelNotification()
             }
         }
     }
 
     private fun onEscapeSequenceDetected() {
-        Timber.d("Escape sequence detected - temporarily unlocking")
         isTemporarilyUnlocked = true
         _isTemporarilyUnlockedFlow.value = true
         _isBlocked.value = false
         overlayManager.hideOverlay()
-        updateNotification(false)
+        cancelNotification()
 
         // Cancel any existing unlock timer
         tempUnlockJob?.cancel()
@@ -251,7 +246,6 @@ class MonkZoneAccessibilityService : AccessibilityService() {
         tempUnlockJob = serviceScope.launch {
             val unlockMinutes = settingsRepository.tempUnlockMinutes.first()
             val totalSeconds = unlockMinutes * 60L
-            Timber.d("Temporary unlock for $unlockMinutes minutes")
 
             // Show feedback
             showUnlockFeedback(unlockMinutes)
@@ -265,7 +259,6 @@ class MonkZoneAccessibilityService : AccessibilityService() {
             isTemporarilyUnlocked = false
             _isTemporarilyUnlockedFlow.value = false
             _unlockRemainingSeconds.value = 0
-            Timber.d("Temporary unlock expired")
 
             // Re-evaluate block state based on current RSSI
             checkAndReblock()
@@ -275,13 +268,11 @@ class MonkZoneAccessibilityService : AccessibilityService() {
     private fun checkAndReblock() {
         // Check if we should block based on current RSSI state
         val shouldBlock = rssiThresholdManager.isCurrentlyInZone()
-        Timber.d("Re-evaluating block state: shouldBlock=$shouldBlock, isTemporarilyUnlocked=$isTemporarilyUnlocked")
 
         if (shouldBlock && !isTemporarilyUnlocked) {
             _isBlocked.value = true
             overlayManager.showOverlay()
-            updateNotification(true)
-            Timber.d("Re-blocked after temporary unlock expired")
+            showBlockedNotification()
         }
     }
 
@@ -372,40 +363,28 @@ class MonkZoneAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun showStatusNotification() {
-        val notification = buildNotification(false)
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, notification)
-    }
-
-    private fun updateNotification(isBlocked: Boolean) {
-        val notification = buildNotification(isBlocked)
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, notification)
-    }
-
-    private fun buildNotification(isBlocked: Boolean): Notification {
+    private fun showBlockedNotification() {
         val intent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
             this, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val text = if (isBlocked) {
-            getString(R.string.notification_text_blocked)
-        } else {
-            selectedDeviceMac?.let { mac ->
-                getString(R.string.notification_text_monitoring, mac.takeLast(8))
-            } ?: "待機中"
-        }
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.notification_title))
-            .setContentText(text)
+            .setContentText(getString(R.string.notification_text_blocked))
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
+
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(NOTIFICATION_ID, notification)
+    }
+
+    private fun cancelNotification() {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.cancel(NOTIFICATION_ID)
     }
 }
