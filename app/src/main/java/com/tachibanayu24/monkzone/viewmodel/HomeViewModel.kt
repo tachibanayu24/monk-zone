@@ -1,11 +1,9 @@
 package com.tachibanayu24.monkzone.viewmodel
 
 import android.app.Application
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
-import android.text.TextUtils
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tachibanayu24.monkzone.ble.BleDeviceMonitor
@@ -15,6 +13,7 @@ import com.tachibanayu24.monkzone.data.entity.BleDevice
 import com.tachibanayu24.monkzone.data.repository.DeviceRepository
 import com.tachibanayu24.monkzone.data.repository.SettingsRepository
 import com.tachibanayu24.monkzone.service.MonkZoneAccessibilityService
+import com.tachibanayu24.monkzone.util.AccessibilityUtil
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -78,6 +77,9 @@ class HomeViewModel @Inject constructor(
 
     val rssiThreshold = settingsRepository.rssiThreshold
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), -70)
+
+    val tempUnlockMinutes = settingsRepository.tempUnlockMinutes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 5)
 
     private var scanJob: Job? = null
     private var progressJob: Job? = null
@@ -158,28 +160,7 @@ class HomeViewModel @Inject constructor(
         get() = bleScanner.isBluetoothEnabled
 
     fun isAccessibilityServiceEnabled(): Boolean {
-        val expectedComponentName = ComponentName(
-            application,
-            MonkZoneAccessibilityService::class.java
-        )
-
-        val enabledServicesSetting = Settings.Secure.getString(
-            application.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-
-        val colonSplitter = TextUtils.SimpleStringSplitter(':')
-        colonSplitter.setString(enabledServicesSetting)
-
-        while (colonSplitter.hasNext()) {
-            val componentNameString = colonSplitter.next()
-            val enabledComponent = ComponentName.unflattenFromString(componentNameString)
-            if (enabledComponent != null && enabledComponent == expectedComponentName) {
-                return true
-            }
-        }
-
-        return false
+        return AccessibilityUtil.isAccessibilityServiceEnabled(application)
     }
 
     fun startScan() {

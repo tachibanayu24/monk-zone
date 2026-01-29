@@ -2,13 +2,11 @@ package com.tachibanayu24.monkzone.ui.screens
 
 import android.Manifest
 import android.bluetooth.BluetoothManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
-import android.text.TextUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,7 +52,6 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.tachibanayu24.monkzone.service.MonkZoneAccessibilityService
 import com.tachibanayu24.monkzone.ui.theme.BlockedRed
 import com.tachibanayu24.monkzone.ui.theme.SafeGreen
 import kotlinx.coroutines.FlowPreview
@@ -65,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.tachibanayu24.monkzone.data.repository.SettingsRepository
+import com.tachibanayu24.monkzone.util.AccessibilityUtil
 import com.tachibanayu24.monkzone.viewmodel.SettingsViewModel
 import kotlin.math.roundToInt
 
@@ -668,7 +666,7 @@ private data class PermissionStates(
 
 private fun checkAllPermissions(context: Context): PermissionStates {
     return PermissionStates(
-        accessibilityService = isAccessibilityServiceEnabled(context),
+        accessibilityService = AccessibilityUtil.isAccessibilityServiceEnabled(context),
         bluetooth = checkBluetoothPermissions(context),
         location = ContextCompat.checkSelfPermission(
             context,
@@ -708,31 +706,6 @@ private fun checkBluetoothPermissions(context: Context): Boolean {
 
     // Both must be true
     return bluetoothEnabled && hasPermissions
-}
-
-private fun isAccessibilityServiceEnabled(context: Context): Boolean {
-    val expectedComponentName = ComponentName(
-        context,
-        MonkZoneAccessibilityService::class.java
-    )
-
-    val enabledServicesSetting = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-    ) ?: return false
-
-    val colonSplitter = TextUtils.SimpleStringSplitter(':')
-    colonSplitter.setString(enabledServicesSetting)
-
-    while (colonSplitter.hasNext()) {
-        val componentNameString = colonSplitter.next()
-        val enabledComponent = ComponentName.unflattenFromString(componentNameString)
-        if (enabledComponent != null && enabledComponent == expectedComponentName) {
-            return true
-        }
-    }
-
-    return false
 }
 
 private fun openAppSettings(context: Context) {

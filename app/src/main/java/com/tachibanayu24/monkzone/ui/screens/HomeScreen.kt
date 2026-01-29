@@ -90,6 +90,7 @@ fun HomeScreen(
     // Unlock status
     val isTemporarilyUnlocked by viewModel.isTemporarilyUnlocked.collectAsState()
     val unlockRemainingSeconds by viewModel.unlockRemainingSeconds.collectAsState()
+    val tempUnlockMinutes by viewModel.tempUnlockMinutes.collectAsState()
 
     var hasPermissions by remember { mutableStateOf(false) }
     var isAccessibilityEnabled by remember { mutableStateOf(false) }
@@ -157,7 +158,8 @@ fun HomeScreen(
             if (isTemporarilyUnlocked) {
                 item {
                     UnlockStatusCard(
-                        remainingSeconds = unlockRemainingSeconds
+                        remainingSeconds = unlockRemainingSeconds,
+                        totalSeconds = tempUnlockMinutes * 60L
                     )
                 }
             }
@@ -231,10 +233,16 @@ fun HomeScreen(
 
 @Composable
 private fun UnlockStatusCard(
-    remainingSeconds: Long
+    remainingSeconds: Long,
+    totalSeconds: Long
 ) {
     val minutes = remainingSeconds / 60
     val seconds = remainingSeconds % 60
+    val progress = if (totalSeconds > 0) {
+        (remainingSeconds.toFloat() / totalSeconds).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -273,7 +281,7 @@ private fun UnlockStatusCard(
             Spacer(modifier = Modifier.height(8.dp))
 
             LinearProgressIndicator(
-                progress = { (remainingSeconds.toFloat() / (remainingSeconds + 1)).coerceIn(0f, 1f) },
+                progress = { progress },
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.tertiary,
                 trackColor = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.2f)

@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import com.tachibanayu24.monkzone.R
 import timber.log.Timber
@@ -63,7 +64,7 @@ class BlockOverlayManager(
 
         // Update UI if overlay is shown (use cached views)
         cachedMessageView?.text = message
-        cachedEscapeHint?.text = "長押ししながら「$escapePhrase」と言う"
+        cachedEscapeHint?.text = "ボタンを長押ししながら\n「$escapePhrase」と言ってください"
     }
 
     fun showOverlay() {
@@ -90,7 +91,7 @@ class BlockOverlayManager(
             cachedMessageView?.text = currentMessage
 
             // Set escape hint
-            cachedEscapeHint?.text = "長押ししながら「$currentEscapePhrase」と言う"
+            cachedEscapeHint?.text = "ボタンを長押ししながら\n「$currentEscapePhrase」と言ってください"
 
             // Reset failure count
             failureCount = 0
@@ -194,13 +195,42 @@ class BlockOverlayManager(
 
     private fun setupEmergencyEscapeButton() {
         val emergencyButton = overlayView?.findViewById<Button>(R.id.emergency_escape_button) ?: return
+        val emergencyProgress = overlayView?.findViewById<ProgressBar>(R.id.emergency_progress)
+        val emergencyCountdown = overlayView?.findViewById<TextView>(R.id.emergency_countdown)
+
+        var progressUpdateRunnable: Runnable? = null
+        var startTime = 0L
 
         emergencyButton.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    emergencyButton.text = "押し続けて..."
+                    startTime = System.currentTimeMillis()
+                    emergencyButton.text = "押し続けてください..."
+                    emergencyProgress?.visibility = View.VISIBLE
+                    emergencyProgress?.progress = 0
+                    emergencyCountdown?.visibility = View.VISIBLE
+
+                    // Start progress animation
+                    progressUpdateRunnable = object : Runnable {
+                        override fun run() {
+                            val elapsed = System.currentTimeMillis() - startTime
+                            val progress = ((elapsed.toFloat() / LONG_PRESS_DURATION_MS) * 100).toInt().coerceIn(0, 100)
+                            emergencyProgress?.progress = progress
+
+                            val remainingSeconds = ((LONG_PRESS_DURATION_MS - elapsed) / 1000.0).coerceAtLeast(0.0)
+                            emergencyCountdown?.text = String.format("あと %.1f 秒", remainingSeconds)
+
+                            if (elapsed < LONG_PRESS_DURATION_MS) {
+                                emergencyHandler.postDelayed(this, 50)
+                            }
+                        }
+                    }
+                    emergencyHandler.post(progressUpdateRunnable!!)
+
+                    // Schedule unlock
                     emergencyLongPressRunnable = Runnable {
                         Timber.d("Emergency long press escape triggered!")
+                        emergencyCountdown?.text = "解除しました"
                         onEscapeTriggered()
                     }
                     emergencyHandler.postDelayed(emergencyLongPressRunnable!!, LONG_PRESS_DURATION_MS)
@@ -208,7 +238,12 @@ class BlockOverlayManager(
                 }
                 MotionEvent.ACTION_UP,
                 MotionEvent.ACTION_CANCEL -> {
-                    emergencyButton.text = "3秒長押しで解除"
+                    emergencyButton.text = "緊急解除（3秒長押し）"
+                    emergencyProgress?.visibility = View.INVISIBLE
+                    emergencyProgress?.progress = 0
+                    emergencyCountdown?.visibility = View.GONE
+                    emergencyCountdown?.text = ""
+                    progressUpdateRunnable?.let { emergencyHandler.removeCallbacks(it) }
                     emergencyLongPressRunnable?.let { emergencyHandler.removeCallbacks(it) }
                     true
                 }
@@ -219,12 +254,12 @@ class BlockOverlayManager(
 
     private fun handleFailure(escapeHint: TextView?, message: String) {
         if (failureCount >= MAX_FAILURES_BEFORE_FALLBACK) {
-            escapeHint?.text = "$message\n\n下の緊急ボタンを使用してください"
+            escapeHint?.text = "$message\n\nこの場所を離れるか、下の緊急ボタンを使用してください"
             showEmergencyEscapeSection()
             Timber.d("Emergency escape shown after $failureCount failures")
         } else {
             val remaining = MAX_FAILURES_BEFORE_FALLBACK - failureCount
-            escapeHint?.text = "$message\n長押ししながら「$currentEscapePhrase」と言ってください\n(あと${remaining}回で緊急解除が有効)"
+            escapeHint?.text = "$message\nボタンを長押ししながら「$currentEscapePhrase」と言ってください\n(あと${remaining}回で緊急解除が有効)"
         }
     }
 

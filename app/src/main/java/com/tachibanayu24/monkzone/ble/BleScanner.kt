@@ -5,17 +5,14 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
-import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
-import android.os.ParcelUuid
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import timber.log.Timber
-import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -126,66 +123,6 @@ class BleScanner @Inject constructor(
             try {
                 scanner.stopScan(callback)
                 Timber.d("BLE scan stopped")
-            } catch (e: SecurityException) {
-                Timber.e(e, "Permission denied when stopping scan")
-            }
-        }
-    }
-
-    @SuppressLint("MissingPermission")
-    fun scanForSpecificDevice(macAddress: String): Flow<ScannedDevice> = callbackFlow {
-        val scanner = bleScanner
-        if (scanner == null) {
-            Timber.e("BLE Scanner not available")
-            close()
-            return@callbackFlow
-        }
-
-        val callback = object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val device = result.device
-                val scanRecord = result.scanRecord
-                val scannedDevice = ScannedDevice.fromScanResult(
-                    address = device.address,
-                    deviceName = device.name,
-                    scanRecordDeviceName = scanRecord?.deviceName,
-                    rssi = result.rssi,
-                    scanRecord = scanRecord
-                )
-                Timber.d("Device scanned: ${device.address}, RSSI: ${result.rssi}")
-                trySend(scannedDevice)
-            }
-
-            override fun onScanFailed(errorCode: Int) {
-                Timber.e("BLE Scan failed with error code: $errorCode")
-                close(Exception("Scan failed: $errorCode"))
-            }
-        }
-
-        // SCAN_MODE_LOW_LATENCY for real-time RSSI updates
-        val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .setReportDelay(0)
-            .build()
-
-        // Filter by MAC address
-        val filter = ScanFilter.Builder()
-            .setDeviceAddress(macAddress)
-            .build()
-
-        try {
-            scanner.startScan(listOf(filter), settings, callback)
-            Timber.d("BLE scan started for device: $macAddress")
-        } catch (e: SecurityException) {
-            Timber.e(e, "Permission denied for BLE scan")
-            close(e)
-            return@callbackFlow
-        }
-
-        awaitClose {
-            try {
-                scanner.stopScan(callback)
-                Timber.d("BLE scan stopped for device: $macAddress")
             } catch (e: SecurityException) {
                 Timber.e(e, "Permission denied when stopping scan")
             }

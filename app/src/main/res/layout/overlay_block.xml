@@ -31,21 +31,42 @@
             android:textColor="#FFFFFF"
             android:textSize="18sp" />
 
+        <!-- Unlock guidance -->
+        <TextView
+            android:id="@+id/unlock_guidance"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="32dp"
+            android:gravity="center"
+            android:paddingHorizontal="24dp"
+            android:text="この場所から離れると自動的に解除されます"
+            android:textColor="#AAFFFFFF"
+            android:textSize="14sp" />
+
         <!-- Voice recognition section -->
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="48dp"
+            android:layout_marginTop="32dp"
             android:gravity="center"
             android:orientation="vertical">
 
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:gravity="center"
+                android:text="どうしても解除が必要な場合"
+                android:textColor="#66FFFFFF"
+                android:textSize="12sp" />
+
             <ImageButton
                 android:id="@+id/mic_button"
-                android:layout_width="80dp"
-                android:layout_height="80dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
                 android:background="@drawable/mic_button_background"
                 android:contentDescription="Voice escape"
-                android:padding="20dp"
+                android:padding="18dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_mic" />
 
@@ -55,9 +76,10 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:gravity="center"
+                android:paddingHorizontal="16dp"
                 android:text="長押ししながら「ごめんなさい」と言う"
                 android:textColor="#88FFFFFF"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/listening_indicator"
@@ -76,7 +98,7 @@
             android:id="@+id/emergency_escape_section"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="32dp"
+            android:layout_marginTop="24dp"
             android:gravity="center"
             android:orientation="vertical"
             android:visibility="gone">
@@ -84,24 +106,54 @@
             <View
                 android:layout_width="200dp"
                 android:layout_height="1dp"
-                android:layout_marginBottom="16dp"
-                android:background="#44FFFFFF" />
+                android:layout_marginBottom="12dp"
+                android:background="#33FFFFFF" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="音声認識がうまくいかない場合"
-                android:textColor="#88FFFFFF"
-                android:textSize="12sp" />
+                android:textColor="#66FFFFFF"
+                android:textSize="11sp" />
 
-            <Button
-                android:id="@+id/emergency_escape_button"
+            <!-- Emergency button with progress -->
+            <FrameLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:backgroundTint="#44FFFFFF"
-                android:text="3秒長押しで解除"
-                android:textColor="#FFFFFF" />
+                android:layout_marginTop="8dp">
+
+                <ProgressBar
+                    android:id="@+id/emergency_progress"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="200dp"
+                    android:layout_height="48dp"
+                    android:layout_gravity="center"
+                    android:max="100"
+                    android:progress="0"
+                    android:progressDrawable="@drawable/emergency_progress_drawable"
+                    android:visibility="invisible" />
+
+                <Button
+                    android:id="@+id/emergency_escape_button"
+                    android:layout_width="200dp"
+                    android:layout_height="48dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/emergency_button_background"
+                    android:text="緊急解除（3秒長押し）"
+                    android:textColor="#AAFFFFFF"
+                    android:textSize="13sp" />
+
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/emergency_countdown"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text=""
+                android:textColor="#FFCC00"
+                android:textSize="12sp"
+                android:visibility="gone" />
 
         </LinearLayout>
 

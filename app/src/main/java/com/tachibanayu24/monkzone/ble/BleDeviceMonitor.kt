@@ -225,7 +225,7 @@ class BleDeviceMonitor @Inject constructor(
             try {
                 scanner.stopScan(callback)
             } catch (e: Exception) {
-                // Ignore errors when stopping
+                Timber.w(e, "Error stopping BLE scan (usually safe to ignore)")
             }
         }
         currentCallback = null

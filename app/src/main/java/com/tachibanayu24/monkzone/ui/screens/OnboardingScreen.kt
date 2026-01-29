@@ -1,11 +1,9 @@
 package com.tachibanayu24.monkzone.ui.screens
 
 import android.Manifest
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
-import android.text.TextUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -47,7 +45,7 @@ import androidx.core.content.PermissionChecker
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.tachibanayu24.monkzone.R
-import com.tachibanayu24.monkzone.service.MonkZoneAccessibilityService
+import com.tachibanayu24.monkzone.util.AccessibilityUtil
 
 @Composable
 fun OnboardingScreen(
@@ -57,14 +55,14 @@ fun OnboardingScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var hasMicPermission by remember { mutableStateOf(checkMicPermission(context)) }
-    var hasAccessibilityPermission by remember { mutableStateOf(checkAccessibilityPermission(context)) }
+    var hasAccessibilityPermission by remember { mutableStateOf(AccessibilityUtil.isAccessibilityServiceEnabled(context)) }
 
     // Refresh permissions when returning from settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasMicPermission = checkMicPermission(context)
-                hasAccessibilityPermission = checkAccessibilityPermission(context)
+                hasAccessibilityPermission = AccessibilityUtil.isAccessibilityServiceEnabled(context)
 
                 // Navigate to home if all permissions granted
                 if (hasMicPermission && hasAccessibilityPermission) {
@@ -239,29 +237,4 @@ private fun checkMicPermission(context: Context): Boolean {
         context,
         Manifest.permission.RECORD_AUDIO
     ) == PermissionChecker.PERMISSION_GRANTED
-}
-
-private fun checkAccessibilityPermission(context: Context): Boolean {
-    val expectedComponentName = ComponentName(
-        context,
-        MonkZoneAccessibilityService::class.java
-    )
-
-    val enabledServicesSetting = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-    ) ?: return false
-
-    val colonSplitter = TextUtils.SimpleStringSplitter(':')
-    colonSplitter.setString(enabledServicesSetting)
-
-    while (colonSplitter.hasNext()) {
-        val componentNameString = colonSplitter.next()
-        val enabledComponent = ComponentName.unflattenFromString(componentNameString)
-        if (enabledComponent != null && enabledComponent == expectedComponentName) {
-            return true
-        }
-    }
-
-    return false
 }

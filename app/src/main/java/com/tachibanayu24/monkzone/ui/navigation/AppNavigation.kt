@@ -1,10 +1,7 @@
 package com.tachibanayu24.monkzone.ui.navigation
 
 import android.Manifest
-import android.content.ComponentName
 import android.content.Context
-import android.provider.Settings
-import android.text.TextUtils
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -13,7 +10,7 @@ import androidx.core.content.PermissionChecker
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.tachibanayu24.monkzone.service.MonkZoneAccessibilityService
+import com.tachibanayu24.monkzone.util.AccessibilityUtil
 import com.tachibanayu24.monkzone.ui.screens.HomeScreen
 import com.tachibanayu24.monkzone.ui.screens.OnboardingScreen
 import com.tachibanayu24.monkzone.ui.screens.SettingsScreen
@@ -74,32 +71,7 @@ private fun hasAllPermissions(context: Context): Boolean {
         Manifest.permission.RECORD_AUDIO
     ) == PermissionChecker.PERMISSION_GRANTED
 
-    val hasAccessibilityPermission = checkAccessibilityPermission(context)
+    val hasAccessibilityPermission = AccessibilityUtil.isAccessibilityServiceEnabled(context)
 
     return hasMicPermission && hasAccessibilityPermission
-}
-
-private fun checkAccessibilityPermission(context: Context): Boolean {
-    val expectedComponentName = ComponentName(
-        context,
-        MonkZoneAccessibilityService::class.java
-    )
-
-    val enabledServicesSetting = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-    ) ?: return false
-
-    val colonSplitter = TextUtils.SimpleStringSplitter(':')
-    colonSplitter.setString(enabledServicesSetting)
-
-    while (colonSplitter.hasNext()) {
-        val componentNameString = colonSplitter.next()
-        val enabledComponent = ComponentName.unflattenFromString(componentNameString)
-        if (enabledComponent != null && enabledComponent == expectedComponentName) {
-            return true
-        }
-    }
-
-    return false
 }
